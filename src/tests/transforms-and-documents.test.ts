@@ -1,0 +1,234 @@
+import { describe, expect, it } from 'vitest';
+import { parseFileConstraints } from '../documents/constraints';
+import { isPdfBytes, prepareCompliantDocument, readPngDimensions } from '../documents/processor';
+import type { FieldDescriptor } from '../scanner/types';
+import { transformDateForField } from '../transforms/dates';
+import { transformNameForConcept } from '../transforms/names';
+import { resolveOptionMatch, validateValueAgainstConstraints } from '../transforms/options';
+import { transformPhoneForField, transformPostalCode } from '../transforms/phones';
+import { computeCgpaValue, computeConvertedPercentage } from '../transforms/scores';
+import { createSyntheticPdf, createSyntheticPng } from '../vault/demoFixtures';
+
+function makeDescriptor(overrides: Partial<FieldDescriptor>): FieldDescriptor {
+  return {
+    ephemeralId: 'f1',
+    fingerprint: 'fp1',
+    controlKind: 'text',
+    inputType: 'text',
+    labels: ['Test'],
+    primaryLabel: 'Test',
+    ariaDescribedByText: '',
+    placeholder: '',
+    nameAttr: '',
+    autocompleteAttr: '',
+    idTokens: [],
+    fieldsetLegend: '',
+    sectionHeading: '',
+    helperText: '',
+    repeatIndex: 0,
+    inferredSubjectHint: 'unknown',
+    options: [],
+    isOccupied: false,
+    constraints: { required: false },
+    ...overrides,
+  };
+}
+
+describe('Transformations, Validation & Document Constraints', () => {
+  it('handles name merging, ambiguous splits, and refuses mononym surname fabrication', () => {
+    const merged = transformNameForConcept(
+      { fullName: '', firstName: 'Asha', middleName: '', lastName: 'Rao' },
+      'person.fullName',
+    );
+    expect(merged.ok).toBe(true);
+    expect(merged.value).toBe('Asha Rao');
+
+    const split = transformNameForConcept(
+      { fullName: 'Asha Rao', firstName: '', lastName: '' },
+      'person.lastName',
+    );
+    expect(split.ok).toBe(true);
+    expect(split.value).toBe('Rao');
+    expect(split.needsReview).toBe(true);
+
+    const mononym = transformNameForConcept(
+      { fullName: 'Asha', firstName: '', lastName: '' },
+      'person.lastName',
+    );
+    expect(mononym.ok).toBe(false);
+    expect(mononym.error).toMatch(/never fabricate/i);
+  });
+
+  it('validates leap days and formats dates by native input vs visible DD/MM/YYYY instruction', () => {
+    const nativeRes = transformDateForField('2004-02-29', makeDescriptor({ controlKind: 'date', inputType: 'date' }));
+    expect(nativeRes.ok).toBe(true);
+    expect(nativeRes.value).toBe('2004-02-29');
+
+    const invalidLeap = transformDateForField('2003-02-29', makeDescriptor({ controlKind: 'date', inputType: 'date' }));
+    expect(invalidLeap.ok).toBe(false);
+
+    const textRes = transformDateForField(
+      '2003-04-09',
+      makeDescriptor({ controlKind: 'text', placeholder: 'DD/MM/YYYY' }),
+    );
+    expect(textRes.ok).toBe(true);
+    expect(textRes.value).toBe('09/04/2003');
+    expect(textRes.needsReview).toBe(false);
+  });
+
+  it('formats Indian phone numbers via libphonenumber-js and preserves postal code as string', () => {
+    const p10 = transformPhoneForField(
+      '+919876543210',
+      makeDescriptor({ controlKind: 'tel', helperText: '10-digit mobile number' }),
+    );
+    expect(p10.ok).toBe(true);
+    expect(p10.value).toBe('9876543210');
+
+    const p91 = transformPhoneForField(
+      '9876543210',
+      makeDescriptor({ controlKind: 'tel', helperText: '919876543210 format' }),
+    );
+    expect(p91.ok).toBe(true);
+    expect(p91.value).toBe('919876543210');
+
+    const pin = transformPostalCode('011001');
+    expect(pin.ok).toBe(true);
+    expect(pin.value).toBe('011001');
+  });
+
+  it('refuses unconfirmed universal CGPA multipliers and computes confirmed decimal formulas accurately', () => {
+    const unconfirmed = computeConvertedPercentage({
+      id: 'd1',
+      level: 'Undergraduate',
+      institution: 'Example Institute',
+      boardOrUniversity: '',
+      degree: 'BTech',
+      branch: 'IT',
+      year: 2026,
+      cgpa: '8.2',
+      scale: 10,
+      percentage: null,
+      marksObtained: null,
+      maxMarks: null,
+      conversion: null,
+    });
+    expect(unconfirmed.ok).toBe(false);
+    expect(unconfirmed.error).toMatch(/No confirmed institution CGPA/i);
+
+    const confirmed = computeConvertedPercentage({
+      id: 'd1',
+      level: 'Undergraduate',
+      institution: 'Example Institute',
+      boardOrUniversity: '',
+      degree: 'BTech',
+      branch: 'IT',
+      year: 2026,
+      cgpa: '8.2',
+      scale: 10,
+      percentage: null,
+      marksObtained: null,
+      maxMarks: null,
+      conversion: { a: '10', b: '-7.5', formulaLabel: '10*CGPA-7.5', confirmed: true, scale: 10 },
+    });
+    expect(confirmed.ok).toBe(true);
+    expect(confirmed.value).toBe('74.50');
+    expect(confirmed.needsReview).toBe(true);
+
+    const inverse = computeCgpaValue({
+      id: 'd2',
+      level: 'Undergraduate',
+      institution: 'Example Institute',
+      boardOrUniversity: '',
+      degree: 'BTech',
+      branch: 'IT',
+      year: 2026,
+      cgpa: null,
+      scale: 10,
+      percentage: '74.50',
+      marksObtained: null,
+      maxMarks: null,
+      conversion: { a: '10', b: '-7.5', formulaLabel: '10*CGPA-7.5', confirmed: true, scale: 10 },
+    });
+    expect(inverse.ok).toBe(true);
+    expect(inverse.value).toBe('8.20');
+  });
+
+  it('matches select options by alias without first-option fallback and refuses silent truncation', () => {
+    const match = resolveOptionMatch('Maharashtra', [
+      { value: '', label: '-- Select --', normalizedLabel: '-- select --' },
+      { value: 'DL', label: 'Delhi', normalizedLabel: 'delhi' },
+      { value: 'MH', label: 'MH', normalizedLabel: 'mh' },
+    ]);
+    expect(match.ok).toBe(true);
+    expect(match.value).toBe('MH');
+
+    const miss = resolveOptionMatch('Goa', [
+      { value: 'DL', label: 'Delhi', normalizedLabel: 'delhi' },
+    ]);
+    expect(miss.ok).toBe(false);
+
+    const lenErr = validateValueAgainstConstraints(
+      '1234567',
+      makeDescriptor({ constraints: { required: false, maxLength: 6 } }),
+    );
+    expect(lenErr).toMatch(/never truncating silently/i);
+  });
+
+  it('enforces strict under 2 MB vs inclusive max 2 MB, detects image dims, and rejects conflicting/ambiguous file fields', async () => {
+    const under2MbDesc = makeDescriptor({
+      controlKind: 'file',
+      primaryLabel: 'Resume / CV',
+      helperText: 'PDF under 2 MB',
+      constraints: { required: false, accept: 'application/pdf' },
+    });
+    const underConstraints = parseFileConstraints(under2MbDesc);
+    expect(underConstraints.strictMax).toBe(true);
+    expect(underConstraints.maxBytes).toBe(2_000_000);
+
+    // Exact 2,000,000 bytes MUST FAIL strict "under 2 MB"
+    const exact2MbPdf = createSyntheticPdf('Exact 2MB', 'Boundary test', 2_000_000);
+    expect(exact2MbPdf.length).toBe(2_000_000);
+    expect(isPdfBytes(exact2MbPdf)).toBe(true);
+
+    const failExact = await prepareCompliantDocument(
+      { bytes: exact2MbPdf, mime: 'application/pdf', name: 'cv.pdf' },
+      underConstraints,
+    );
+    expect(failExact.ok).toBe(false);
+    expect(failExact.error).toMatch(/strict "under 2,000,000 B"/i);
+
+    // Small PDF under 2 MB succeeds and preserves exact bytes
+    const smallPdf = createSyntheticPdf('Small CV', 'Asha Rao');
+    const passSmall = await prepareCompliantDocument(
+      { bytes: smallPdf, mime: 'application/pdf', name: 'cv.pdf' },
+      underConstraints,
+    );
+    expect(passSmall.ok).toBe(true);
+    expect(passSmall.outputData).toEqual(smallPdf);
+
+    // Synthetic PNG is valid and dimensions are readable
+    const png = createSyntheticPng(300, 345, 'photo');
+    expect(readPngDimensions(png)).toEqual({ width: 300, height: 345 });
+
+    // Conflicting constraints detected
+    const conflictConstraints = parseFileConstraints(
+      makeDescriptor({
+        controlKind: 'file',
+        primaryLabel: 'Photo',
+        helperText: 'JPG only, 60-30 KB',
+        constraints: { required: false, accept: 'application/pdf' },
+      }),
+    );
+    expect(conflictConstraints.conflicts.length).toBeGreaterThanOrEqual(1);
+
+    // Ambiguous document field warning
+    const ambiguous = parseFileConstraints(
+      makeDescriptor({
+        controlKind: 'file',
+        primaryLabel: 'Document Upload',
+        helperText: 'Attach file',
+      }),
+    );
+    expect(ambiguous.intent).toBe('ambiguous');
+  });
+});
