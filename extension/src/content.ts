@@ -14,109 +14,169 @@ function isElementStillVisible(el: HTMLElement): boolean {
   return style.display !== 'none' && style.visibility !== 'hidden' && !(el as HTMLInputElement).disabled;
 }
 
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  // Validate sender belongs to our own extension and request matches current origin
-  if (sender.id !== chrome.runtime.id) {
-    sendResponse({ ok: false, error: 'Untrusted sender' });
-    return;
-  }
-  if (!isSameTopFrameOrigin()) {
-    sendResponse({ ok: false, error: 'Blocked cross-origin or iframe context' });
-    return;
-  }
-  if (message?.expectedOrigin && message.expectedOrigin !== window.location.origin) {
-    sendResponse({ ok: false, error: `Origin mismatch: expected ${message.expectedOrigin}, got ${window.location.origin}` });
-    return;
-  }
+const w = window as unknown as { __formsaathiListenerRegistered?: boolean };
+if (!w.__formsaathiListenerRegistered) {
+  w.__formsaathiListenerRegistered = true;
 
-  if (message?.type === 'FORMSAATHI_SCAN') {
-    const scanResult = scanDom(document.body, registry);
-    sendResponse({
-      ok: true,
-      origin: window.location.origin,
-      hostname: window.location.hostname,
-      scanResult,
-    });
-    return;
-  }
-
-  if (message?.type === 'FORMSAATHI_APPLY') {
-    const items = (message.items ?? []) as Array<{
-      ephemeralId: string;
-      fingerprint: string;
-      value?: string;
-      isFile?: boolean;
-      filePayload?: { name: string; mime: string; bytes: number[] };
-    }>;
-
-    const results: Array<{ ephemeralId: string; ok: boolean; error?: string }> = [];
-
-    for (const item of items) {
-      const target = registry.get(item.ephemeralId);
-      if (!target || !isElementStillVisible(target.element)) {
-        results.push({ ephemeralId: item.ephemeralId, ok: false, error: 'Target stale or hidden at apply time' });
-        continue;
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    try {
+      // Validate sender belongs to our own extension and request matches current origin
+      if (sender.id !== chrome.runtime.id) {
+        sendResponse({ ok: false, error: 'Untrusted sender' });
+        return false;
+      }
+      if (!isSameTopFrameOrigin()) {
+        sendResponse({ ok: false, error: 'Blocked cross-origin or iframe context' });
+        return false;
+      }
+      if (message?.expectedOrigin && message.expectedOrigin !== window.location.origin) {
+        sendResponse({ ok: false, error: `Origin mismatch: expected ${message.expectedOrigin}, got ${window.location.origin}` });
+        return false;
       }
 
-      // Re-scan single element fingerprint to prevent stale/swapped target writes
-      const currentRes = scanDom(document.body, new DomTargetRegistry());
-      const matchedCurrent = currentRes.eligible.find(
-        (d) => d.fingerprint === item.fingerprint,
-      );
-      if (!matchedCurrent) {
-        results.push({ ephemeralId: item.ephemeralId, ok: false, error: 'Field fingerprint changed since scan' });
-        continue;
-      }
+      const scanRoot = document.body ?? document.documentElement;
 
-      if (item.isFile && item.filePayload && target.element instanceof HTMLInputElement) {
-        const bytes = new Uint8Array(item.filePayload.bytes);
-        const outcome = attachPreparedFileToInput(target.element, {
+      if (message?.type === 'FORMSAATHI_SCAN') {
+        const scanResult = scanDom(scanRoot, registry);
+        sendResponse({
           ok: true,
-          originalName: item.filePayload.name,
-          originalMime: item.filePayload.mime,
-          originalBytes: bytes.length,
-          outputName: item.filePayload.name,
-          outputMime: item.filePayload.mime,
-          outputBytes: bytes.length,
-          outputData: bytes,
-          converted: false,
-          croppedOrPadded: false,
-          notes: [],
+          origin: window.location.origin,
+          hostname: window.location.hostname,
+          scanResult,
         });
-        results.push({ ephemeralId: item.ephemeralId, ok: outcome.ok, error: outcome.error });
-        continue;
+        return false;
       }
 
-      const el = target.element;
-      if (target.controlKind === 'radio-group' && target.radioGroup) {
-        const radio = target.radioGroup.find((r) => r.value === item.value);
-        if (!radio) {
-          results.push({ ephemeralId: item.ephemeralId, ok: false, error: 'Radio option missing' });
-        } else {
-          radio.checked = true;
-          radio.dispatchEvent(new Event('input', { bubbles: true }));
-          radio.dispatchEvent(new Event('change', { bubbles: true }));
-          results.push({ ephemeralId: item.ephemeralId, ok: radio.checked });
+      if (message?.type === 'FORMSAATHI_APPLY') {
+        const items = (message.items ?? []) as Array<{
+          ephemeralId: string;
+          fingerprint: string;
+          value?: string;
+          isFile?: boolean;
+          filePayload?: { name: string; mime: string; bytes: number[] };
+        }>;
+
+        const results: Array<{ ephemeralId: string; ok: boolean; error?: string }> = [];
+        const currentRes = scanDom(scanRoot, new DomTargetRegistry());
+        const currentFingerprints = new Set(currentRes.eligible.map((d) => d.fingerprint));
+
+      for (const item of items) {
+        try {
+          const target = registry.get(item.ephemeralId) ?? registry.findByFingerprint(item.fingerprint);
+        if (!target || !isElementStillVisible(target.element)) {
+          results.push({ ephemeralId: item.ephemeralId, ok: false, error: 'Target stale or hidden at apply time' });
+          continue;
         }
-        continue;
+
+        if (!currentFingerprints.has(item.fingerprint)) {
+          results.push({ ephemeralId: item.ephemeralId, ok: false, error: 'Field fingerprint changed since scan' });
+          continue;
+        }
+
+        if (item.isFile && item.filePayload && target.element instanceof HTMLInputElement) {
+          const bytes = new Uint8Array(item.filePayload.bytes);
+          const outcome = attachPreparedFileToInput(target.element, {
+            ok: true,
+            originalName: item.filePayload.name,
+            originalMime: item.filePayload.mime,
+            originalBytes: bytes.length,
+            outputName: item.filePayload.name,
+            outputMime: item.filePayload.mime,
+            outputBytes: bytes.length,
+            outputData: bytes,
+            converted: false,
+            croppedOrPadded: false,
+            notes: [],
+          });
+          results.push({ ephemeralId: item.ephemeralId, ok: outcome.ok, error: outcome.error });
+          continue;
+        }
+
+        if (target.ariaRole === 'radiogroup' && target.ariaOptions) {
+          const matchOpt = target.ariaOptions.find((o) => o.value === item.value);
+          if (!matchOpt) {
+            results.push({ ephemeralId: item.ephemeralId, ok: false, error: 'ARIA radio option missing' });
+          } else {
+            matchOpt.element.click();
+            results.push({
+              ephemeralId: item.ephemeralId,
+              ok: matchOpt.element.getAttribute('aria-checked') === 'true',
+            });
+          }
+          continue;
+        }
+
+        if (target.ariaRole === 'listbox' && target.ariaOptions) {
+          const matchOpt = target.ariaOptions.find((o) => o.value === item.value);
+          if (!matchOpt) {
+            results.push({ ephemeralId: item.ephemeralId, ok: false, error: 'ARIA listbox option missing' });
+          } else {
+            target.element.click();
+            matchOpt.element.click();
+            results.push({
+              ephemeralId: item.ephemeralId,
+              ok: matchOpt.element.getAttribute('aria-selected') === 'true',
+            });
+          }
+          continue;
+        }
+
+        if (target.ariaRole === 'checkbox') {
+          const curChecked = target.element.getAttribute('aria-checked') === 'true';
+          const wantChecked = ['true', 'yes', '1', 'on'].includes((item.value ?? '').toLowerCase());
+          if (curChecked !== wantChecked) target.element.click();
+          results.push({
+            ephemeralId: item.ephemeralId,
+            ok: target.element.getAttribute('aria-checked') === String(wantChecked),
+          });
+          continue;
+        }
+
+        const el = target.element;
+        if (target.controlKind === 'radio-group' && target.radioGroup) {
+          const radio = target.radioGroup.find((r) => r.value === item.value);
+          if (!radio) {
+            results.push({ ephemeralId: item.ephemeralId, ok: false, error: 'Radio option missing' });
+          } else {
+            radio.checked = true;
+            radio.dispatchEvent(new Event('input', { bubbles: true }));
+            radio.dispatchEvent(new Event('change', { bubbles: true }));
+            results.push({ ephemeralId: item.ephemeralId, ok: radio.checked });
+          }
+          continue;
+        }
+
+          if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
+            const proto =
+              el instanceof HTMLSelectElement
+                ? HTMLSelectElement.prototype
+                : el instanceof HTMLTextAreaElement
+                  ? HTMLTextAreaElement.prototype
+                  : HTMLInputElement.prototype;
+            const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+            if (setter) setter.call(el, item.value ?? '');
+            else el.value = item.value ?? '';
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            el.dispatchEvent(new FocusEvent('blur', { bubbles: true }));
+            results.push({ ephemeralId: item.ephemeralId, ok: el.value === (item.value ?? '') });
+          }
+        } catch (itemErr) {
+          results.push({
+            ephemeralId: item.ephemeralId,
+            ok: false,
+            error: itemErr instanceof Error ? itemErr.message : 'Item apply failed',
+          });
+        }
       }
 
-      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
-        const proto =
-          el instanceof HTMLSelectElement
-            ? HTMLSelectElement.prototype
-            : el instanceof HTMLTextAreaElement
-              ? HTMLTextAreaElement.prototype
-              : HTMLInputElement.prototype;
-        const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-        if (setter) setter.call(el, item.value ?? '');
-        else el.value = item.value ?? '';
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-        results.push({ ephemeralId: item.ephemeralId, ok: el.value === (item.value ?? '') });
-      }
+      sendResponse({ ok: true, results });
+      return false;
     }
-
-    sendResponse({ ok: true, results });
-  }
-});
+    } catch (err) {
+      sendResponse({ ok: false, error: err instanceof Error ? err.message : 'Content script error' });
+      return false;
+    }
+    return false;
+  });
+}

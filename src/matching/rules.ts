@@ -1,4 +1,5 @@
 import type { FieldDescriptor } from '../scanner/types';
+import { inferDatePartFromDescriptor } from '../transforms/dates';
 import { normalizeLabelText } from './normalize';
 import type { ConceptEntry } from './types';
 
@@ -98,14 +99,13 @@ export function isConceptCompatibleWithField(descriptor: FieldDescriptor, concep
   // 4. Education level & scale filtering
   const eduLevel = inferFieldEducationLevel(descriptor);
   if (concept.subject === 'education') {
-    if (eduLevel === 'Class X') {
-      // We don't have Class X in default demo unless user adds it, so don't fill Class XII or Degree into Class X!
-      return { ok: false, contextScore: 0, conflict: 'Class X record not matched to Class XII/Degree' };
+    if (eduLevel === 'Class X' && concept.educationLevel !== 'Class X') {
+      return { ok: false, contextScore: 0, conflict: 'Class X field requires Class X record' };
     }
     if (eduLevel === 'Class XII' && concept.educationLevel && concept.educationLevel !== 'Class XII') {
       return { ok: false, contextScore: 0 };
     }
-    if (eduLevel === 'Undergraduate' && concept.educationLevel === 'Class XII') {
+    if (eduLevel === 'Undergraduate' && (concept.educationLevel === 'Class XII' || concept.educationLevel === 'Class X')) {
       return { ok: false, contextScore: 0 };
     }
   }
@@ -160,16 +160,25 @@ export function resolveDeterministicMatch(
     }
   }
 
-  // 2. Exact unambiguous alias match (including parenthetical bilingual segments like "जन्म तिथि (Date of Birth)")
+  // 2. Exact unambiguous alias match (including parenthetical bilingual segments like "जन्म तिथि (Date of Birth)"
+  //    and confirmation/re-entry wrappers like "Confirm Full Name *" or "Re-enter Email Address")
   const splitParens = (raw: string): string[] => {
     const parts = raw.split(/[()[\]]+/).map((p) => p.trim()).filter(Boolean);
     return [raw, ...parts];
+  };
+  const stripConfirmationWrappers = (norm: string): string[] => {
+    const stripped = norm
+      .replace(/^(?:confirm|re\s*enter|reenter|re\s*type|retype|repeat|verify)\s+(?:your\s+|the\s+)?/, '')
+      .replace(/\s+(?:confirmation|confirm|again)$/, '')
+      .trim();
+    return stripped && stripped !== norm ? [norm, stripped] : [norm];
   };
   const candidatesToCheck = Array.from(
     new Set(
       [descriptor.primaryLabel, ...descriptor.labels]
         .flatMap(splitParens)
         .map(normalizeLabelText)
+        .flatMap(stripConfirmationWrappers)
         .filter(Boolean),
     ),
   );
@@ -195,6 +204,49 @@ export function resolveDeterministicMatch(
       score: 0.94,
       reason: `Exact alias match for "${descriptor.primaryLabel}"`,
     };
+  }
+
+  // 3. Date & Split Date of Birth sub-inputs (Day / Month / Year across text/number/select, or generic "Date" under DOB section)
+  const normSection = normalizeLabelText(`${descriptor.sectionHeading} ${descriptor.fieldsetLegend} ${descriptor.helperText}`);
+  const normPrim = normalizeLabelText(descriptor.primaryLabel);
+  const nameAndIdLow = `${descriptor.nameAttr} ${descriptor.idTokens.join(' ')}`.toLowerCase();
+  const isDobContext =
+    /\b(date of birth|dob|birth date|जन्म तिथि)\b/.test(normSection) || /\b(dob|birth)\b/.test(nameAndIdLow);
+
+  const detectedPart = inferDatePartFromDescriptor(descriptor);
+  if (
+    (detectedPart !== null && (descriptor.controlKind === 'text' || descriptor.controlKind === 'number' || descriptor.controlKind === 'select')) ||
+    (isDobContext && normPrim === 'date' && descriptor.controlKind === 'date')
+  ) {
+    const dobConcept = catalog.find((c) => c.path === 'person.dob');
+    if (dobConcept) {
+      return {
+        concept: dobConcept,
+        method: 'exact-alias',
+        score: 0.93,
+        reason: `Date${detectedPart ? ` (${detectedPart})` : ''} component "${descriptor.primaryLabel}"`,
+      };
+    }
+  }
+
+  // 4. Phrase-contains fallback for Applicant Date of Birth (e.g. "Date of Birth (as per High School Certificate)")
+  if (
+    (descriptor.controlKind === 'date' || descriptor.controlKind === 'text') &&
+    descriptor.inferredSubjectHint !== 'father' &&
+    descriptor.inferredSubjectHint !== 'mother' &&
+    descriptor.inferredSubjectHint !== 'guardian' &&
+    /\b(date of birth|birth date|dob)\b/.test(normPrim) &&
+    !/\b(issue|expiry|passing|graduation|joining|exam)\b/.test(normPrim)
+  ) {
+    const dobConcept = catalog.find((c) => c.path === 'person.dob');
+    if (dobConcept) {
+      return {
+        concept: dobConcept,
+        method: 'exact-alias',
+        score: 0.91,
+        reason: `Applicant DOB phrase matched in "${descriptor.primaryLabel}"`,
+      };
+    }
   }
 
   return null;

@@ -48,6 +48,65 @@ export function inferDateFormatFromField(descriptor: FieldDescriptor): {
   };
 }
 
+export function inferDatePartFromDescriptor(
+  descriptor: FieldDescriptor,
+): 'day' | 'month' | 'year' | null {
+  const labelLow = descriptor.primaryLabel.toLowerCase();
+  const contextLow = [
+    descriptor.primaryLabel,
+    descriptor.sectionHeading,
+    descriptor.fieldsetLegend,
+    descriptor.nameAttr,
+    descriptor.idTokens.join(' '),
+    descriptor.helperText,
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  const isBirthContext = /\b(birth|dob|d\.?o\.?b\.?|जन्म)\b/.test(contextLow);
+
+  if (/\b(birth\s*day|day\s*of\s*birth|day\s*of\s*the\s*month)\b/.test(labelLow)) return 'day';
+  if (/\b(birth\s*month|month\s*of\s*birth)\b/.test(labelLow)) return 'month';
+  if (/\b(birth\s*year|year\s*of\s*birth)\b/.test(labelLow)) return 'year';
+
+  if (!isBirthContext) return null;
+
+  if (/^\s*(day|dd)\s*$/i.test(labelLow)) return 'day';
+  if (/^\s*(month|mm)\s*$/i.test(labelLow)) return 'month';
+  if (/^\s*(year|yyyy)\s*$/i.test(labelLow)) return 'year';
+
+  if (descriptor.controlKind === 'select' && descriptor.options.length >= 2) {
+    const firstOpt = (descriptor.options[0]?.label ?? '').toLowerCase();
+    const idNameLow = `${descriptor.nameAttr} ${descriptor.idTokens.join(' ')}`.toLowerCase();
+    const optTexts = descriptor.options.map((o) => o.normalizedLabel.trim());
+
+    if (
+      /\b(day|dd)\b/.test(firstOpt) ||
+      /\b(day|dd)\b/.test(idNameLow) ||
+      (optTexts.includes('28') && optTexts.includes('15') && !optTexts.includes('2000'))
+    ) {
+      return 'day';
+    }
+    if (
+      /\b(month|mm)\b/.test(firstOpt) ||
+      /\b(month|mm)\b/.test(idNameLow) ||
+      (optTexts.some((t) => /^jan(uary)?$/.test(t)) && optTexts.some((t) => /^dec(ember)?$/.test(t))) ||
+      (optTexts.includes('12') && !optTexts.includes('13') && optTexts.includes('1'))
+    ) {
+      return 'month';
+    }
+    if (
+      /\b(year|yyyy)\b/.test(firstOpt) ||
+      /\b(year|yyyy)\b/.test(idNameLow) ||
+      optTexts.some((t) => /^(19\d{2}|20[0-2]\d)$/.test(t))
+    ) {
+      return 'year';
+    }
+  }
+
+  return null;
+}
+
 export function transformDateForField(isoDate: string, descriptor: FieldDescriptor): TransformResult {
   const trimmed = isoDate.trim();
   if (!trimmed) {
@@ -64,34 +123,38 @@ export function transformDateForField(isoDate: string, descriptor: FieldDescript
     };
   }
 
-  // Handle split day/month/year inputs if labeled explicitly
-  const labelLow = descriptor.primaryLabel.toLowerCase();
-  if (/\b(birth\s*day|day\s*of\s*birth)\b/.test(labelLow) && !/date/.test(labelLow)) {
-    return {
-      ok: true,
-      value: format(parsed, 'dd'),
-      transformed: true,
-      needsReview: false,
-      conversionNote: 'Extracted day component (DD)',
-    };
-  }
-  if (/\b(birth\s*month|month\s*of\s*birth)\b/.test(labelLow)) {
-    return {
-      ok: true,
-      value: format(parsed, 'MM'),
-      transformed: true,
-      needsReview: false,
-      conversionNote: 'Extracted month component (MM)',
-    };
-  }
-  if (/\b(birth\s*year|year\s*of\s*birth)\b/.test(labelLow)) {
-    return {
-      ok: true,
-      value: format(parsed, 'yyyy'),
-      transformed: true,
-      needsReview: false,
-      conversionNote: 'Extracted year component (YYYY)',
-    };
+  // Handle split day/month/year inputs (text, number, or <select> dropdowns)
+  try {
+    const part = inferDatePartFromDescriptor(descriptor);
+    if (part === 'day') {
+      return {
+        ok: true,
+        value: format(parsed, 'dd'),
+        transformed: true,
+        needsReview: false,
+        conversionNote: 'Extracted day component (DD)',
+      };
+    }
+    if (part === 'month') {
+      return {
+        ok: true,
+        value: format(parsed, 'MM'),
+        transformed: true,
+        needsReview: false,
+        conversionNote: 'Extracted month component (MM)',
+      };
+    }
+    if (part === 'year') {
+      return {
+        ok: true,
+        value: format(parsed, 'yyyy'),
+        transformed: true,
+        needsReview: false,
+        conversionNote: 'Extracted year component (YYYY)',
+      };
+    }
+  } catch {
+    // Isolated fallback: never break standard date formatting if split detection fails
   }
 
   const target = inferDateFormatFromField(descriptor);

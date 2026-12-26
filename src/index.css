@@ -2,23 +2,101 @@
 
 @layer base {
   :root {
-    --fs-bg: #faf8f5;
+    --fs-terracotta: #dd6e42;
+    --fs-terracotta-hover: #c95c31;
+    --fs-sand: #e8dab2;
+    --fs-slate: #4f6d7a;
+    --fs-slate-deep: #23333a;
+    --fs-sky: #c0d6df;
+    --fs-bg: #eaeaea;
     --fs-surface: #ffffff;
-    --fs-ink: #14212b;
-    --fs-muted: #51616e;
-    --fs-border: #dfd9cf;
-    --fs-teal: #0f766e;
-    --fs-teal-hover: #0d5e58;
   }
 
   body {
     background-color: var(--fs-bg);
-    color: var(--fs-ink);
-    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: var(--fs-slate-deep);
+    font-family: "Inter", "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
   :focus-visible {
-    outline: 2px solid #0f766e;
+    outline: 2px solid #dd6e42;
     outline-offset: 2px;
+  }
+
+  input,
+  select,
+  textarea {
+    accent-color: #dd6e42;
+  }
+}
+
+.fs-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Mouse-reactive surface sheen & crisp tactile lift */
+.fs-reactive {
+  position: relative;
+  background-image: radial-gradient(
+    360px circle at var(--fs-rx, -999px) var(--fs-ry, -999px),
+    rgba(232, 218, 178, 0.24),
+    rgba(192, 214, 223, 0.08) 45%,
+    transparent 70%
+  );
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease,
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.fs-reactive:hover {
+  box-shadow: 0 10px 28px -12px rgba(35, 51, 58, 0.16);
+}
+
+.fs-reactive-dark {
+  position: relative;
+  background-image: radial-gradient(
+    380px circle at var(--fs-rx, -999px) var(--fs-ry, -999px),
+    rgba(232, 218, 178, 0.14),
+    rgba(192, 214, 223, 0.06) 45%,
+    transparent 70%
+  );
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.fs-reactive-dark:hover {
+  box-shadow: 0 14px 32px -12px rgba(35, 51, 58, 0.32);
+}
+
+.fs-btn-tactile {
+  transition:
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.fs-btn-tactile:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px -4px rgba(35, 51, 58, 0.22);
+}
+
+.fs-btn-tactile:active:not(:disabled) {
+  transform: translateY(0) scale(0.985);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fs-reactive,
+  .fs-reactive-dark,
+  .fs-btn-tactile {
+    transition: none;
+    background-image: none;
+  }
+  .fs-btn-tactile:hover:not(:disabled),
+  .fs-btn-tactile:active:not(:disabled) {
+    transform: none;
   }
 }

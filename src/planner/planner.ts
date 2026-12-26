@@ -1,5 +1,5 @@
 import { attachPreparedFileToInput } from '../documents/attach';
-import { parseFileConstraints, type ParsedFileConstraints } from '../documents/constraints';
+import { parseFileConstraints, type OutputDocumentMime, type ParsedFileConstraints } from '../documents/constraints';
 import { prepareCompliantDocument, type PreparedDocumentResult } from '../documents/processor';
 import type { FieldMatchResult } from '../matching/types';
 import type { DomObserverController } from '../scanner/changeObserver';
@@ -40,6 +40,7 @@ export interface PlannedActionItem {
   validationError?: string;
   warning?: string;
   fileConstraints?: ParsedFileConstraints;
+  preferredOutputMime?: 'auto' | OutputDocumentMime;
   documentRecord?: DocumentRecord;
   preparedDocument?: PreparedDocumentResult;
   applied: boolean;
@@ -103,6 +104,7 @@ export function buildPlanItemForMatch(
   profile: Profile,
   overridePath?: string,
   prevApproved?: boolean,
+  preferredOutputMime?: 'auto' | OutputDocumentMime,
 ): PlannedActionItem {
   const desc = match.descriptor;
   const conceptPath = overridePath ?? match.best?.concept.path ?? '';
@@ -148,7 +150,7 @@ export function buildPlanItemForMatch(
     let warning: string | undefined;
     let validationError: string | undefined;
 
-    if (fileConstraints.intent === 'ambiguous' && docRecord?.kind === 'id') {
+    if (!overridePath && fileConstraints.intent === 'ambiguous' && docRecord?.kind === 'id') {
       validationError = 'Refusing to attach an ID card to an ambiguous file upload field';
     } else if (!docRecord) {
       validationError = `No "${conceptLabel}" uploaded in profile`;
@@ -173,13 +175,14 @@ export function buildPlanItemForMatch(
       isFile: true,
       isDerived: false,
       willOverwrite,
-      approved: false, // Documents ALWAYS require separate explicit confirmation
+      approved: prevApproved ?? false, // Documents ALWAYS require separate explicit confirmation
       skipped: false,
       requiresSeparateConfirm: true,
       statusColor: validationError ? 'red' : 'amber',
       warning,
       validationError,
       fileConstraints,
+      preferredOutputMime: preferredOutputMime ?? 'auto',
       documentRecord: docRecord,
       applied: false,
       verified: false,
@@ -392,13 +395,18 @@ export async function prepareDocumentsForPlan(
           statusColor: 'red' as const,
         };
       }
+      const effectiveConstraints: ParsedFileConstraints = {
+        ...item.fileConstraints,
+        preferredOutputMime:
+          item.preferredOutputMime && item.preferredOutputMime !== 'auto' ? item.preferredOutputMime : undefined,
+      };
       const prepared = await prepareCompliantDocument(
         {
           bytes: blob.bytes,
           mime: blob.mime || item.documentRecord.mime,
           name: blob.name || item.documentRecord.originalName,
         },
-        item.fileConstraints,
+        effectiveConstraints,
       );
       if (!prepared.ok) {
         return {
@@ -474,6 +482,106 @@ export function applyApprovedPlan(
           item.statusColor = 'green';
           appliedCount += 1;
           verifiedFileCount += 1;
+        }
+        continue;
+      }
+
+      if (target.ariaRole === 'radiogroup' && target.ariaOptions) {
+        const prevOpt = target.ariaOptions.find((o) => o.element.getAttribute('aria-checked') === 'true');
+        const matchOpt = target.ariaOptions.find((o) => o.value === item.formattedValue);
+        if (!matchOpt) {
+          errors.push({
+            ephemeralId: item.ephemeralId,
+            label: item.descriptor.primaryLabel,
+            error: `ARIA radio option "${item.formattedValue}" not found`,
+          });
+          continue;
+        }
+        undoSnapshot.push({
+          ephemeralId: item.ephemeralId,
+          fingerprint: item.fingerprint,
+          controlKind: 'radio-group',
+          previousValue: prevOpt?.value ?? '',
+          previousChecked: Boolean(prevOpt),
+          writtenValue: matchOpt.value,
+          writtenChecked: true,
+        });
+        matchOpt.element.click();
+        if (matchOpt.element.getAttribute('aria-checked') !== 'true') {
+          matchOpt.element.setAttribute('aria-checked', 'true');
+        }
+        const retained = matchOpt.element.getAttribute('aria-checked') === 'true';
+        item.applied = true;
+        item.verified = retained;
+        item.statusColor = retained ? 'green' : 'red';
+        if (retained) {
+          appliedCount += 1;
+          verifiedNonFileCount += 1;
+        }
+        continue;
+      }
+
+      if (target.ariaRole === 'listbox' && target.ariaOptions) {
+        const prevOpt = target.ariaOptions.find((o) => o.element.getAttribute('aria-selected') === 'true');
+        const matchOpt = target.ariaOptions.find((o) => o.value === item.formattedValue);
+        if (!matchOpt) {
+          errors.push({
+            ephemeralId: item.ephemeralId,
+            label: item.descriptor.primaryLabel,
+            error: `ARIA option "${item.formattedValue}" not found`,
+          });
+          continue;
+        }
+        undoSnapshot.push({
+          ephemeralId: item.ephemeralId,
+          fingerprint: item.fingerprint,
+          controlKind: 'select',
+          previousValue: prevOpt?.value ?? '',
+          previousChecked: false,
+          writtenValue: matchOpt.value,
+          writtenChecked: false,
+        });
+        target.element.click();
+        matchOpt.element.click();
+        if (matchOpt.element.getAttribute('aria-selected') !== 'true') {
+          matchOpt.element.setAttribute('aria-selected', 'true');
+        }
+        const retained = matchOpt.element.getAttribute('aria-selected') === 'true';
+        item.applied = true;
+        item.verified = retained;
+        item.statusColor = retained ? 'green' : 'red';
+        if (retained) {
+          appliedCount += 1;
+          verifiedNonFileCount += 1;
+        }
+        continue;
+      }
+
+      if (target.ariaRole === 'checkbox') {
+        const prevChecked = target.element.getAttribute('aria-checked') === 'true';
+        const nextChecked = ['true', 'yes', '1', 'on'].includes(item.formattedValue.toLowerCase());
+        undoSnapshot.push({
+          ephemeralId: item.ephemeralId,
+          fingerprint: item.fingerprint,
+          controlKind: 'checkbox',
+          previousValue: String(prevChecked),
+          previousChecked: prevChecked,
+          writtenValue: String(nextChecked),
+          writtenChecked: nextChecked,
+        });
+        if (prevChecked !== nextChecked) {
+          target.element.click();
+          if (target.element.getAttribute('aria-checked') !== String(nextChecked)) {
+            target.element.setAttribute('aria-checked', String(nextChecked));
+          }
+        }
+        const retained = target.element.getAttribute('aria-checked') === String(nextChecked);
+        item.applied = true;
+        item.verified = retained;
+        item.statusColor = retained ? 'green' : 'red';
+        if (retained) {
+          appliedCount += 1;
+          verifiedNonFileCount += 1;
         }
         continue;
       }
@@ -611,6 +719,47 @@ export function undoLastBatch(
     for (const entry of snapshot) {
       const target = registry.get(entry.ephemeralId) ?? registry.findByFingerprint(entry.fingerprint);
       if (!target) continue;
+
+      if (target.ariaRole === 'radiogroup' && target.ariaOptions) {
+        const current = target.ariaOptions.find((o) => o.element.getAttribute('aria-checked') === 'true')?.value ?? '';
+        if (current !== entry.writtenValue) {
+          skippedModifiedCount += 1;
+          continue;
+        }
+        const prev = target.ariaOptions.find((o) => o.value === entry.previousValue);
+        if (entry.previousChecked && prev) prev.element.click();
+        else {
+          for (const opt of target.ariaOptions) opt.element.setAttribute('aria-checked', 'false');
+        }
+        restoredCount += 1;
+        continue;
+      }
+
+      if (target.ariaRole === 'listbox' && target.ariaOptions) {
+        const current = target.ariaOptions.find((o) => o.element.getAttribute('aria-selected') === 'true')?.value ?? '';
+        if (current !== entry.writtenValue) {
+          skippedModifiedCount += 1;
+          continue;
+        }
+        const prev = target.ariaOptions.find((o) => o.value === entry.previousValue);
+        if (prev) prev.element.click();
+        else {
+          for (const opt of target.ariaOptions) opt.element.setAttribute('aria-selected', 'false');
+        }
+        restoredCount += 1;
+        continue;
+      }
+
+      if (target.ariaRole === 'checkbox') {
+        const curChecked = target.element.getAttribute('aria-checked') === 'true';
+        if (curChecked !== entry.writtenChecked) {
+          skippedModifiedCount += 1;
+          continue;
+        }
+        if (curChecked !== entry.previousChecked) target.element.click();
+        restoredCount += 1;
+        continue;
+      }
 
       if (target.controlKind === 'radio-group' && target.radioGroup) {
         const currentChecked = target.radioGroup.find((r) => r.checked)?.value ?? '';

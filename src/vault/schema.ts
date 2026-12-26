@@ -3,46 +3,52 @@ import { z } from 'zod';
 export const CURRENT_VAULT_VERSION = 1;
 
 export const AddressSchema = z.object({
-  id: z.string().min(1).default('addr-1'),
+  id: z.string().optional().default('addr-1'),
   label: z.string().optional().default(''),
-  line1: z.string().default(''),
+  line1: z.string().optional().default(''),
   line2: z.string().optional().default(''),
-  city: z.string().default(''),
-  state: z.string().default(''),
-  postalCode: z.string().default(''),
-  country: z.string().default('India'),
+  city: z.string().optional().default(''),
+  state: z.string().optional().default(''),
+  postalCode: z.string().optional().default(''),
+  country: z.string().optional().default('India'),
 });
 
 export const AdditionalContactSchema = z.object({
-  id: z.string().min(1),
-  role: z.string().min(1),
-  name: z.string().default(''),
+  id: z.string().optional().default('contact'),
+  role: z.string().optional().default('Contact'),
+  name: z.string().optional().default(''),
   phone: z.string().optional().default(''),
   email: z.string().optional().default(''),
 });
 
 export const ScoreConversionSchema = z.object({
   a: z.string().min(1),
-  b: z.string().default('0'),
+  b: z.string().optional().default('0'),
   formulaLabel: z.string().optional().default(''),
-  confirmed: z.boolean().default(false),
+  confirmed: z.boolean().optional().default(false),
   scale: z.number().positive().optional(),
 });
 
 export const EducationSchema = z.object({
-  id: z.string().min(1),
-  level: z.string().min(1),
-  institution: z.string().default(''),
+  id: z.string().optional().default('edu'),
+  level: z.string().optional().default('Other'),
+  institution: z.string().optional().default(''),
   boardOrUniversity: z.string().optional().default(''),
-  degree: z.string().default(''),
-  branch: z.string().default(''),
-  year: z.number().int().min(1950).max(2040).nullable().default(null),
-  cgpa: z.string().nullable().default(null),
-  scale: z.number().positive().nullable().default(10),
-  percentage: z.string().nullable().default(null),
+  degree: z.string().optional().default(''),
+  branch: z.string().optional().default(''),
+  year: z
+    .preprocess((val) => {
+      if (val === '' || val === undefined || val === null) return null;
+      const n = Number(val);
+      return Number.isFinite(n) ? n : null;
+    }, z.number().int().min(1950).max(2040).nullable())
+    .default(null),
+  cgpa: z.string().nullable().optional().default(null),
+  scale: z.number().positive().nullable().optional().default(10),
+  percentage: z.string().nullable().optional().default(null),
   marksObtained: z.string().nullable().optional().default(null),
   maxMarks: z.string().nullable().optional().default(null),
-  conversion: ScoreConversionSchema.nullable().default(null),
+  conversion: ScoreConversionSchema.nullable().optional().default(null),
 });
 
 export const CustomFactSchema = z.object({
@@ -71,13 +77,14 @@ export const DocumentRecordSchema = z.object({
 export const ProfileSchema = z.object({
   version: z.literal(CURRENT_VAULT_VERSION),
   person: z.object({
-    fullName: z.string().default(''),
-    firstName: z.string().default(''),
+    fullName: z.string().optional().default(''),
+    firstName: z.string().optional().default(''),
     middleName: z.string().optional().default(''),
-    lastName: z.string().default(''),
-    email: z.string().default(''),
-    phone: z.string().default(''),
-    dob: z.string().default(''),
+    lastName: z.string().optional().default(''),
+    email: z.string().optional().default(''),
+    phone: z.string().optional().default(''),
+    dob: z.string().optional().default(''),
+    gender: z.string().optional().default(''),
   }),
   family: z.object({
     fatherName: z.string().default(''),
@@ -172,6 +179,7 @@ export function createEmptyProfile(): Profile {
       email: '',
       phone: '',
       dob: '',
+      gender: '',
     },
     family: {
       fatherName: '',

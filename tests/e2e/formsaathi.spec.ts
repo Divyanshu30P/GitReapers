@@ -41,15 +41,26 @@ test.describe('FormSaathi End-to-End (Chromium)', () => {
     expect(jpegBytes).toBeLessThanOrEqual(50_000);
 
     // Explicitly approve Passport Photograph and Resume PDF (documents require separate confirmation)
+    // Also convert Resume PDF -> PNG and map Supporting Document Upload -> ID Card converted to PDF
+    const resumeFormatSelect = page.getByLabel(/Target format for.*Resume/i);
+    await resumeFormatSelect.selectOption('image/png');
+    await expect(page.getByText(/→\s*[\d,]+\s*B\s*\(image\/png\)/)).toBeVisible({ timeout: 15000 });
+
+    const miscFactSelect = page.getByLabel(/Choose another fact for Supporting Document Upload/i);
+    await miscFactSelect.selectOption('documents.id');
+    const miscFormatSelect = page.getByLabel(/Target format for Supporting Document Upload/i);
+    await miscFormatSelect.selectOption('application/pdf');
+    await expect(page.getByText(/→\s*[\d,]+\s*B\s*\(application\/pdf\)/)).toBeVisible({ timeout: 15000 });
+
     const approveCheckboxes = page.getByLabel('Approve fill');
     const count = await approveCheckboxes.count();
     for (let i = 0; i < count; i += 1) {
       const cb = approveCheckboxes.nth(i);
       const disabled = await cb.isDisabled();
       if (!disabled && !(await cb.isChecked())) {
-        // Check if this card is a document card (Photo or Resume)
+        // Check if this card is a document card (Photo, Resume, or manually mapped ID)
         const cardText = await cb.locator('xpath=ancestor::div[contains(@class,"rounded-lg")][1]').innerText();
-        if (cardText.includes('documents.photo') || cardText.includes('documents.resume')) {
+        if (cardText.includes('documents.photo') || cardText.includes('documents.resume') || cardText.includes('documents.id')) {
           await cb.check();
         }
       }
@@ -59,12 +70,33 @@ test.describe('FormSaathi End-to-End (Chromium)', () => {
     await page.getByRole('button', { name: /Fill approved/i }).click();
     await expect(page.getByText(/Review complete/i)).toBeVisible();
 
-    // Verify DOM fields actually received transformed values & attached files
+    // Verify DOM fields actually received transformed values & attached files (including PDF->PNG resume & PNG->PDF ID)
     await expect(page.locator('input[name="applicant_name"]')).toHaveValue('Asha Rao');
     await expect(page.locator('input[name="birth_date"]')).toHaveValue('2003-04-09');
     await expect(page.locator('select[name="curr_state"]')).toHaveValue('MH');
     const attachedFiles = await page.locator('input[name="photo_file"]').evaluate((el: HTMLInputElement) => el.files?.length ?? 0);
     expect(attachedFiles).toBe(1);
+    const resumeFileInfo = await page.locator('input[name="cv_file"]').evaluate((el: HTMLInputElement) => ({
+      count: el.files?.length ?? 0,
+      name: el.files?.[0]?.name ?? '',
+      type: el.files?.[0]?.type ?? '',
+      size: el.files?.[0]?.size ?? 0,
+    }));
+    expect(resumeFileInfo.count).toBe(1);
+    expect(resumeFileInfo.type).toBe('image/png');
+    expect(resumeFileInfo.name).toMatch(/\.png$/i);
+    expect(resumeFileInfo.size).toBeGreaterThan(0);
+
+    const miscFileInfo = await page.locator('input[name="misc_doc"]').evaluate((el: HTMLInputElement) => ({
+      count: el.files?.length ?? 0,
+      name: el.files?.[0]?.name ?? '',
+      type: el.files?.[0]?.type ?? '',
+      size: el.files?.[0]?.size ?? 0,
+    }));
+    expect(miscFileInfo.count).toBe(1);
+    expect(miscFileInfo.type).toBe('application/pdf');
+    expect(miscFileInfo.name).toMatch(/\.pdf$/i);
+    expect(miscFileInfo.size).toBeGreaterThan(0);
 
     // Toggle conditional field and verify MutationObserver rescans without losing existing values
     await page.getByRole('button', { name: /Show conditional fields/i }).click();
@@ -93,8 +125,10 @@ test.describe('FormSaathi End-to-End (Chromium)', () => {
 
     await expect(page.getByText('Private Encrypted Vault').first()).toBeVisible();
     await page.locator('input[name="person.fullName"]').fill('Kavita Joshi');
-    await page.getByRole('button', { name: 'Save Profile' }).click();
-    await expect(page.getByText(/encrypted and saved/i)).toBeVisible();
+    await page.locator('input[name="person.dob"]').fill('2002-11-15');
+    await page.locator('select[name="person.gender"]').selectOption('Female');
+    await page.getByRole('button', { name: 'Save Profile' }).first().click();
+    await expect(page.getByRole('status')).toContainText(/encrypted and saved/i);
 
     // Reload page -> vault must be locked and require passphrase
     await page.reload();
@@ -107,6 +141,8 @@ test.describe('FormSaathi End-to-End (Chromium)', () => {
     await page.getByRole('button', { name: 'Unlock Vault' }).click();
     await page.getByRole('button', { name: 'Profile', exact: true }).click();
     await expect(page.locator('input[name="person.fullName"]')).toHaveValue('Kavita Joshi');
+    await expect(page.locator('input[name="person.dob"]')).toHaveValue('2002-11-15');
+    await expect(page.locator('select[name="person.gender"]')).toHaveValue('Female');
 
     // Test hostile HTML import in Form Lab
     await page.getByRole('button', { name: 'Form Lab' }).click();

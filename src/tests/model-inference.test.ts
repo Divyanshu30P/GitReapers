@@ -161,6 +161,61 @@ describe('Model-Backed Local ONNX Inference (Held-out Unseen Paraphrases)', () =
     expect(paraphraseRes[0]?.method).toBe('semantic-embedding');
     expect(paraphraseRes[0]?.best?.concept.path).toBe('addresses.current.city');
 
+    // Regression check: confirmation wrappers ("Confirm Full Name *", "Re-enter Full Name") must match person.fullName, NOT person.firstName
+    const confirmMatches = await rankFields(
+      [
+        {
+          ephemeralId: 'confirm-fn-1',
+          fingerprint: 'confirm-fn-1',
+          controlKind: 'text',
+          inputType: 'text',
+          labels: ['Confirm Full Name *'],
+          primaryLabel: 'Confirm Full Name *',
+          ariaDescribedByText: '',
+          placeholder: '',
+          nameAttr: 'confirm_full_name',
+          autocompleteAttr: '',
+          idTokens: ['confirm', 'full', 'name'],
+          fieldsetLegend: 'Personal Details',
+          sectionHeading: 'Personal Details',
+          helperText: '',
+          repeatIndex: 0,
+          inferredSubjectHint: 'applicant',
+          options: [],
+          isOccupied: false,
+          constraints: { required: true },
+        },
+        {
+          ephemeralId: 'confirm-fn-2',
+          fingerprint: 'confirm-fn-2',
+          controlKind: 'text',
+          inputType: 'text',
+          labels: ['Re-enter Full Name'],
+          primaryLabel: 'Re-enter Full Name',
+          ariaDescribedByText: '',
+          placeholder: '',
+          nameAttr: 'reenter_name',
+          autocompleteAttr: '',
+          idTokens: ['reenter', 'name'],
+          fieldsetLegend: 'Personal Details',
+          sectionHeading: 'Personal Details',
+          helperText: '',
+          repeatIndex: 0,
+          inferredSubjectHint: 'applicant',
+          options: [],
+          isOccupied: false,
+          constraints: { required: true },
+        },
+      ],
+      concepts,
+      [],
+      { scopeOrigin: 'unseen:confirm-name', embedFn, conceptVectors },
+    );
+    expect(confirmMatches[0]?.best?.concept.path).toBe('person.fullName');
+    expect(confirmMatches[0]?.band).toBe('high');
+    expect(confirmMatches[1]?.best?.concept.path).toBe('person.fullName');
+    expect(confirmMatches[1]?.band).toBe('high');
+
     expect(matches.length).toBe(8);
     expect(correct).toBeGreaterThanOrEqual(7);
   }, 60000);

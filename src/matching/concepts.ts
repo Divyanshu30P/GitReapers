@@ -12,7 +12,9 @@ const BASE_CONCEPTS: ConceptEntry[] = [
     aliases: [
       'full name',
       'applicant name',
+      'applicant full name',
       'candidate name',
+      'candidate full name',
       'student name',
       'complete name',
       'name of applicant',
@@ -87,10 +89,37 @@ const BASE_CONCEPTS: ConceptEntry[] = [
     path: 'person.dob',
     label: 'Date of Birth',
     description: 'Applicant birth date calendar date of birth',
-    aliases: ['date of birth', 'dob', 'birth date', 'birthday', 'जन्म तिथि', 'जन्म तारीख', 'janam tithi'],
+    aliases: [
+      'date of birth',
+      'dob',
+      'd o b',
+      'birth date',
+      'birthday',
+      'candidate dob',
+      'applicant dob',
+      'candidate date of birth',
+      'applicant date of birth',
+      'student dob',
+      'student date of birth',
+      'जन्म तिथि',
+      'जन्म तारीख',
+      'जन्म की तारीख',
+      'janam tithi',
+    ],
     subject: 'applicant',
     dataType: 'date',
-    compatibleControls: ['date', 'text'],
+    compatibleControls: ['date', 'text', 'number', 'select'],
+    sensitivity: 'ordinary',
+  },
+  {
+    id: 'person.gender',
+    path: 'person.gender',
+    label: 'Gender',
+    description: 'Applicant gender or sex as explicitly saved in profile',
+    aliases: ['gender', 'sex', 'लिंग'],
+    subject: 'applicant',
+    dataType: 'text',
+    compatibleControls: ['select', 'radio-group', 'text'],
     sensitivity: 'ordinary',
   },
   {
@@ -192,7 +221,7 @@ const BASE_CONCEPTS: ConceptEntry[] = [
     aliases: ['state', 'current state', 'province', 'state ut', 'राज्य'],
     subject: 'address',
     dataType: 'text',
-    compatibleControls: ['select', 'text'],
+    compatibleControls: ['select', 'radio-group', 'text'],
     sensitivity: 'ordinary',
     addressScope: 'current',
   },
@@ -216,7 +245,7 @@ const BASE_CONCEPTS: ConceptEntry[] = [
     aliases: ['country', 'nation', 'country of residence', 'देश'],
     subject: 'address',
     dataType: 'text',
-    compatibleControls: ['select', 'text'],
+    compatibleControls: ['select', 'radio-group', 'text'],
     sensitivity: 'ordinary',
     addressScope: 'current',
   },
@@ -398,6 +427,45 @@ const BASE_CONCEPTS: ConceptEntry[] = [
     repeatIndexHint: 1,
   },
   {
+    id: 'education[level=Class X].institution',
+    path: 'education[level=Class X].institution',
+    label: 'Class X School Name',
+    description: 'School name for Class X / 10th / SSC board',
+    aliases: ['10th school', 'class x school', 'ssc school', 'high school name'],
+    subject: 'education',
+    dataType: 'text',
+    compatibleControls: ['text'],
+    sensitivity: 'ordinary',
+    educationLevel: 'Class X',
+    repeatIndexHint: 2,
+  },
+  {
+    id: 'education[level=Class X].year',
+    path: 'education[level=Class X].year',
+    label: 'Class X Passing Year',
+    description: 'Year of passing Class X / 10th / SSC examination',
+    aliases: ['10th passing year', 'class x year', 'ssc year'],
+    subject: 'education',
+    dataType: 'number',
+    compatibleControls: ['number', 'text', 'select'],
+    sensitivity: 'ordinary',
+    educationLevel: 'Class X',
+    repeatIndexHint: 2,
+  },
+  {
+    id: 'education[level=Class X].percentage',
+    path: 'education[level=Class X].percentage',
+    label: 'Class X Percentage (%)',
+    description: 'Class X 10th SSC aggregate marks percentage %',
+    aliases: ['10th percentage', 'class x percentage', 'class 10 marks %', 'ssc percentage', '10th aggregate marks (%)'],
+    subject: 'education',
+    dataType: 'percentage',
+    compatibleControls: ['number', 'text'],
+    sensitivity: 'ordinary',
+    educationLevel: 'Class X',
+    repeatIndexHint: 2,
+  },
+  {
     id: 'links.linkedin',
     path: 'links.linkedin',
     label: 'LinkedIn Profile URL',
@@ -463,6 +531,28 @@ const BASE_CONCEPTS: ConceptEntry[] = [
     compatibleControls: ['file'],
     sensitivity: 'document',
   },
+  {
+    id: 'documents.certificate',
+    path: 'documents.certificate',
+    label: 'Certificate / Marksheet Document',
+    description: 'Academic marksheet, degree certificate, or bonafide certificate upload',
+    aliases: ['certificate', 'marksheet', 'transcript', 'bonafide', 'degree certificate', 'passing certificate'],
+    subject: 'document',
+    dataType: 'file',
+    compatibleControls: ['file'],
+    sensitivity: 'document',
+  },
+  {
+    id: 'documents.other',
+    path: 'documents.other',
+    label: 'Signature / Additional Document',
+    description: 'Applicant signature scan or additional supporting document upload',
+    aliases: ['signature', 'candidate signature', 'applicant signature', 'sign', 'other document', 'supporting document', 'हस्ताक्षर'],
+    subject: 'document',
+    dataType: 'file',
+    compatibleControls: ['file'],
+    sensitivity: 'document',
+  },
 ];
 
 /**
@@ -476,7 +566,7 @@ export function buildConceptCatalog(profileMeta?: Pick<Profile, 'customFacts' | 
     for (const cf of profileMeta.customFacts) {
       const controls: ConceptEntry['compatibleControls'] =
         cf.dataType === 'number'
-          ? ['number', 'text']
+          ? ['number', 'text', 'select']
           : cf.dataType === 'date'
             ? ['date', 'text']
             : cf.dataType === 'email'
@@ -487,7 +577,7 @@ export function buildConceptCatalog(profileMeta?: Pick<Profile, 'customFacts' | 
                   ? ['url', 'text']
                   : cf.dataType === 'boolean'
                     ? ['checkbox', 'radio-group', 'select']
-                    : ['text', 'textarea', 'select'];
+                    : ['text', 'textarea', 'select', 'radio-group', 'number'];
 
       catalog.push({
         id: `customFacts.${cf.key}`,

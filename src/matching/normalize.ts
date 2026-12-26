@@ -38,6 +38,7 @@ export function normalizeLabelText(input: string): string {
 
   return split
     .toLowerCase()
+    .replace(/\bd\s+o\s+b\b/g, 'dob')
     .replace(/\s+/g, ' ')
     .trim();
 }

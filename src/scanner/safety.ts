@@ -12,14 +12,22 @@ export function sanitizeText(raw: string | null | undefined, maxLen: number = 24
 export function tokenizeIdentifier(raw: string | null | undefined): string[] {
   const cleaned = sanitizeText(raw, 120);
   if (!cleaned) return [];
-  // Split camelCase, snake_case, kebab-case, dots, brackets
+  // Split camelCase, snake_case, kebab-case, dots, brackets, $ (ASP.NET WebForms)
   const spaced = cleaned
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/[_\-.\[\]/]+/g, ' ');
+    .replace(/[_\-.\[\]/$]+/g, ' ');
   return spaced
     .split(/\s+/)
     .map((t) => t.trim().toLowerCase())
-    .filter((t) => t.length > 0 && !/^[a-f0-9]{10,}$/i.test(t) && !/^field\d{4,}$/i.test(t));
+    .filter(
+      (t) =>
+        t.length > 0 &&
+        !/^[a-f0-9]{10,}$/i.test(t) &&
+        !/^field\d{4,}$/i.test(t) &&
+        !/^ctl\d+$/i.test(t) &&
+        !/^contentplaceholder\d*$/i.test(t) &&
+        !/^(txt|ddl|rdo|chk|btn|hf|lbl)$/i.test(t),
+    );
 }
 
 const BLOCKED_INPUT_TYPES = new Set([

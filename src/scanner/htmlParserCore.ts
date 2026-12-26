@@ -7,9 +7,9 @@ type Element = DefaultTreeAdapterTypes.Element;
 type TextNode = DefaultTreeAdapterTypes.TextNode;
 
 export const HTML_IMPORT_LIMITS = {
-  maxBytes: 512 * 1024, // 512 KB
-  maxDepth: 48,
-  maxNodes: 6000,
+  maxBytes: 2.5 * 1024 * 1024, // 2.5 MB
+  maxDepth: 64,
+  maxNodes: 25000,
 };
 
 const DANGEROUS_TAGS = new Set([
@@ -227,7 +227,7 @@ export function parseHtmlToSafeModel(rawHtml: string): ImportedFormModel {
 
   const extractControls = (
     node: Node,
-    ctx: { wrappingLabel: string; legend: string; parentHelper: string },
+    ctx: { wrappingLabel: string; legend: string; parentHelper: string; questionTitle: string },
   ) => {
     if (!('tagName' in node)) return;
     const el = node as Element;
@@ -237,12 +237,146 @@ export function parseHtmlToSafeModel(rawHtml: string): ImportedFormModel {
       return;
     }
 
-    if (/^h[1-6]$/.test(tag)) {
+    const role = (getAttr(el, 'role') ?? '').toLowerCase();
+
+    if (/^h[1-6]$/.test(tag) || role === 'heading') {
       const headingText = sanitizeText(extractText(el), 140);
       if (headingText) {
         ensureSection(headingText, ctx.legend);
       }
       return;
+    }
+
+    if (role === 'listitem') {
+      // ARIA question card (e.g. Google Forms): capture local role="heading" text as questionTitle
+      let qTitle = '';
+      const findHeading = (n: Node) => {
+        if (qTitle || !('tagName' in n)) return;
+        const cEl = n as Element;
+        const cRole = (getAttr(cEl, 'role') ?? '').toLowerCase();
+        if (/^h[1-6]$/.test(cEl.tagName.toLowerCase()) || cRole === 'heading') {
+          qTitle = sanitizeText(extractText(cEl), 140);
+          return;
+        }
+        for (const c of cEl.childNodes ?? []) findHeading(c);
+      };
+      findHeading(el);
+      if (qTitle) ensureSection(qTitle, ctx.legend);
+      for (const child of el.childNodes ?? []) {
+        extractControls(child, { ...ctx, questionTitle: qTitle || ctx.questionTitle });
+      }
+      return;
+    }
+
+    if (role === 'radiogroup') {
+      const labelledByIds = (getAttr(el, 'aria-labelledby') ?? '').split(/\s+/).filter(Boolean);
+      const labelledByText = sanitizeText(
+        labelledByIds.map((id) => idTextMap.get(id) ?? '').filter(Boolean).join(' '),
+        160,
+      );
+      const groupLabel = sanitizeText(getAttr(el, 'aria-label'), 160) || labelledByText || ctx.questionTitle || ctx.legend || 'Choice group';
+      const radioOptions: Array<{ value: string; label: string }> = [];
+      const collectAriaRadios = (n: Node) => {
+        if (!('tagName' in n)) return;
+        const cEl = n as Element;
+        if (isNodeHidden(cEl)) return;
+        if ((getAttr(cEl, 'role') ?? '').toLowerCase() === 'radio') {
+          const optLabel = sanitizeText(getAttr(cEl, 'aria-label') || extractText(cEl), 140);
+          const optVal = sanitizeText(getAttr(cEl, 'data-value') || optLabel, 140);
+          if (optLabel) radioOptions.push({ value: optVal, label: optLabel });
+          return;
+        }
+        for (const c of cEl.childNodes ?? []) collectAriaRadios(c);
+      };
+      collectAriaRadios(el);
+      if (radioOptions.length > 0) {
+        elementIdx += 1;
+        currentSection.elements.push({
+          ephemeralId: `imp-${elementIdx}`,
+          tag: 'select',
+          type: 'select',
+          label: groupLabel,
+          name: `aria_radio_${elementIdx}`,
+          autocomplete: '',
+          placeholder: '',
+          helperText: ctx.parentHelper,
+          required: getAttr(el, 'aria-required') === 'true',
+          disabled: false,
+          readOnly: false,
+          options: [{ value: '', label: '-- Select --' }, ...radioOptions],
+        });
+        return;
+      }
+    }
+
+    if (role === 'listbox') {
+      const labelledByIds = (getAttr(el, 'aria-labelledby') ?? '').split(/\s+/).filter(Boolean);
+      const labelledByText = sanitizeText(
+        labelledByIds.map((id) => idTextMap.get(id) ?? '').filter(Boolean).join(' '),
+        160,
+      );
+      const listLabel = sanitizeText(getAttr(el, 'aria-label'), 160) || labelledByText || ctx.questionTitle || ctx.legend || 'Dropdown choice';
+      const listOptions: Array<{ value: string; label: string }> = [];
+      const collectAriaOpts = (n: Node) => {
+        if (!('tagName' in n)) return;
+        const cEl = n as Element;
+        if ((getAttr(cEl, 'role') ?? '').toLowerCase() === 'option') {
+          const optLabel = sanitizeText(getAttr(cEl, 'aria-label') || extractText(cEl), 140);
+          const optVal = sanitizeText(getAttr(cEl, 'data-value') ?? optLabel, 140);
+          if (optLabel) listOptions.push({ value: optVal, label: optLabel });
+          return;
+        }
+        for (const c of cEl.childNodes ?? []) collectAriaOpts(c);
+      };
+      collectAriaOpts(el);
+      if (listOptions.length > 0) {
+        elementIdx += 1;
+        currentSection.elements.push({
+          ephemeralId: `imp-${elementIdx}`,
+          tag: 'select',
+          type: 'select',
+          label: listLabel,
+          name: `aria_listbox_${elementIdx}`,
+          autocomplete: '',
+          placeholder: '',
+          helperText: ctx.parentHelper,
+          required: getAttr(el, 'aria-required') === 'true',
+          disabled: false,
+          readOnly: false,
+          options: listOptions,
+        });
+        return;
+      }
+    }
+
+    if (role === 'checkbox') {
+      // Only handle standalone ARIA checkbox if no native input[type="checkbox"] inside
+      let hasNative = false;
+      const checkNative = (n: Node) => {
+        if (!('tagName' in n)) return;
+        if ((n as Element).tagName.toLowerCase() === 'input') hasNative = true;
+        for (const c of (n as Element).childNodes ?? []) checkNative(c);
+      };
+      checkNative(el);
+      if (!hasNative) {
+        const cbLabel = sanitizeText(getAttr(el, 'aria-label') || extractText(el), 160) || ctx.questionTitle || 'Checkbox';
+        elementIdx += 1;
+        currentSection.elements.push({
+          ephemeralId: `imp-${elementIdx}`,
+          tag: 'input',
+          type: 'checkbox',
+          label: cbLabel,
+          name: `aria_cb_${elementIdx}`,
+          autocomplete: '',
+          placeholder: '',
+          helperText: ctx.parentHelper,
+          required: getAttr(el, 'aria-required') === 'true',
+          disabled: false,
+          readOnly: false,
+          options: [],
+        });
+        return;
+      }
     }
 
     if (tag === 'fieldset') {
@@ -304,6 +438,7 @@ export function parseHtmlToSafeModel(rawHtml: string): ImportedFormModel {
         ariaLabel ||
         labelledByText ||
         placeholder ||
+        ctx.questionTitle ||
         nameAttr ||
         `Field ${elementIdx + 1}`;
 
@@ -385,7 +520,7 @@ export function parseHtmlToSafeModel(rawHtml: string): ImportedFormModel {
   };
 
   for (const child of doc.childNodes ?? []) {
-    extractControls(child, { wrappingLabel: '', legend: '', parentHelper: '' });
+    extractControls(child, { wrappingLabel: '', legend: '', parentHelper: '', questionTitle: '' });
   }
   if (currentSection.elements.length > 0) {
     sections.push(currentSection);

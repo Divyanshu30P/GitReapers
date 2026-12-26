@@ -23,13 +23,20 @@
 
 ```bash
 npm install
-npm run prepare-model   # Downloads pinned Xenova/paraphrase-multilingual-MiniLM-L12-v2 (q8) + copies local ORT WASM assets
+npm run prepare-model   # Downloads pinned Xenova/paraphrase-multilingual-MiniLM-L12-v2 (q8) + copies local ORT WASM & PDF.js worker assets
 npm run dev             # Start local Vite dev server
 npm run build           # TypeScript strict check + Vite production bundle
 npm run build:extension # Build unpacked Chrome MV3 extension in extension/dist/
 npm test                # Run Vitest unit, privacy, document, and real ONNX model-backed tests
 npm run test:e2e        # Run Playwright Chromium end-to-end tests against production preview
 ```
+
+### Teammate Onboarding (GitHub Clone)
+
+1. `git clone https://github.com/Divyanshu30P/GitReapers.git`
+2. `cd GitReapers` (or project folder) and run `npm install && npm run prepare-model`
+3. Create your feature branch (`git checkout -b feat/your-task`) before making changes.
+4. Build/test locally (`npm run dev`, `npm run build:extension`, `npm test`). Built artifacts (`dist/`, `extension/dist/`, `*.zip`, `public/models/`, `public/ort/`, `public/pdfjs/`) are gitignored so merges stay conflict-free.
 
 ---
 

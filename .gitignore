@@ -1,8 +1,11 @@
 node_modules/
 dist/
 extension/dist/
+extension/dist.zip
+*.zip
 public/models/
 public/ort/
+public/pdfjs/
 test-results/
 playwright-report/
 .env

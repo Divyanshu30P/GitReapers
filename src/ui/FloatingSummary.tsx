@@ -43,15 +43,23 @@ export function FloatingSummary({ metrics, issueIds, onJumpToField }: FloatingSu
     <section
       aria-label="Automation metrics summary"
       data-formsaathi-ui="true"
-      className="rounded-xl border border-[#DFD9CF] bg-white p-4 shadow-sm"
+      className="fs-reactive overflow-hidden rounded-lg border border-[#C0D6DF] bg-white/95 shadow-xs backdrop-blur-xs"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EFEAE2] pb-3">
-        <div>
-          <h2 className="text-sm font-semibold text-[#14212B]">Automation Summary</h2>
-          <p className="text-xs text-[#51616E]">
-            Non-file fills: <strong className="text-[#14212B]">{metrics.verifiedNonFileFills}/{metrics.initiallyEmptyNonFileTargets}</strong>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#C0D6DF]/70 bg-[#4F6D7A] px-4 py-2.5 text-white">
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-[#E8DAB2]">
+            Automation Summary
+          </h2>
+          <p className="fs-tabular text-xs text-[#EAEAEA]">
+            Non-file fills:{' '}
+            <strong className="font-mono text-white">
+              {metrics.verifiedNonFileFills}/{metrics.initiallyEmptyNonFileTargets}
+            </strong>
             {' · '}
-            Files attached: <strong className="text-[#14212B]">{metrics.verifiedFileAttachments}/{metrics.initiallyEmptyFileTargets}</strong>
+            Files attached:{' '}
+            <strong className="font-mono text-white">
+              {metrics.verifiedFileAttachments}/{metrics.initiallyEmptyFileTargets}
+            </strong>
           </p>
         </div>
 
@@ -59,72 +67,72 @@ export function FloatingSummary({ metrics, issueIds, onJumpToField }: FloatingSu
           <button
             type="button"
             onClick={handleNextIssue}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F766E] px-2.5 py-1.5 text-xs font-medium text-[#0F766E] hover:bg-[#F0FDFA]"
+            className="inline-flex items-center gap-1.5 rounded-md bg-[#E8DAB2] px-2.5 py-1 text-xs font-semibold text-[#23333A] transition-colors hover:bg-white"
           >
-            <Crosshair className="h-3.5 w-3.5" aria-hidden="true" />
+            <Crosshair className="h-3.5 w-3.5 text-[#DD6E42]" aria-hidden="true" />
             Next issue ({issueIds.length})
           </button>
         )}
       </div>
 
-      <div className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-5">
-        <div className="flex items-center gap-1.5 rounded-lg bg-[#ECFDF5] px-2.5 py-2 text-[#065F46]">
-          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+      <div className="grid grid-cols-2 divide-y divide-[#C0D6DF]/50 text-xs sm:grid-cols-5 sm:divide-x sm:divide-y-0">
+        <div className="flex items-center gap-2 bg-[#ECFDF5]/60 px-3 py-2.5 text-[#065F46]">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-[#059669]" aria-hidden="true" />
           <div>
-            <div className="font-semibold">{metrics.greenCount}</div>
-            <div className="text-[11px]">Verified/Ready</div>
+            <div className="fs-tabular font-mono text-sm font-bold">{metrics.greenCount}</div>
+            <div className="text-[11px] text-[#4F6D7A]">Verified/Ready</div>
           </div>
         </div>
-        <div className="flex items-center gap-1.5 rounded-lg bg-[#FFFBEB] px-2.5 py-2 text-[#92400E]">
-          <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <div className="flex items-center gap-2 px-3 py-2.5 text-[#92400E]">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-[#DD6E42]" aria-hidden="true" />
           <div>
-            <div className="font-semibold">{metrics.amberCount}</div>
-            <div className="text-[11px]">Review</div>
+            <div className="fs-tabular font-mono text-sm font-bold">{metrics.amberCount}</div>
+            <div className="text-[11px] text-[#4F6D7A]">Review</div>
           </div>
         </div>
-        <div className="flex items-center gap-1.5 rounded-lg bg-[#FEF2F2] px-2.5 py-2 text-[#991B1B]">
-          <XCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <div className="flex items-center gap-2 px-3 py-2.5 text-[#991B1B]">
+          <XCircle className="h-4 w-4 shrink-0 text-[#DC2626]" aria-hidden="true" />
           <div>
-            <div className="font-semibold">{metrics.redCount}</div>
-            <div className="text-[11px]">Missing/Invalid</div>
+            <div className="fs-tabular font-mono text-sm font-bold">{metrics.redCount}</div>
+            <div className="text-[11px] text-[#4F6D7A]">Missing/Invalid</div>
           </div>
         </div>
-        <div className="flex items-center gap-1.5 rounded-lg bg-[#F5F3EE] px-2.5 py-2 text-[#3B4A54]">
-          <FileCheck2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <div className="flex items-center gap-2 px-3 py-2.5 text-[#23333A]">
+          <FileCheck2 className="h-4 w-4 shrink-0 text-[#4F6D7A]" aria-hidden="true" />
           <div>
-            <div className="font-semibold">{metrics.skippedCount}</div>
-            <div className="text-[11px]">Skipped</div>
+            <div className="fs-tabular font-mono text-sm font-bold">{metrics.skippedCount}</div>
+            <div className="text-[11px] text-[#4F6D7A]">Skipped</div>
           </div>
         </div>
-        <div className="flex items-center gap-1.5 rounded-lg bg-[#F5F3EE] px-2.5 py-2 text-[#3B4A54]">
-          <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <div className="flex items-center gap-2 px-3 py-2.5 text-[#23333A]">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-[#4F6D7A]" aria-hidden="true" />
           <div>
-            <div className="font-semibold">{metrics.unsupportedCount}</div>
-            <div className="text-[11px]">Unsupported</div>
+            <div className="fs-tabular font-mono text-sm font-bold">{metrics.unsupportedCount}</div>
+            <div className="text-[11px] text-[#4F6D7A]">Unsupported</div>
           </div>
         </div>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#EFEAE2] pt-2.5 text-xs text-[#51616E]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#C0D6DF]/60 bg-[#C0D6DF]/20 px-4 py-2 text-xs text-[#4F6D7A]">
         <div className="flex items-center gap-1.5" title="Formula: max(0, 8 × verified fills + 30 × verified attachments − elapsed seconds)">
-          <Clock className="h-3.5 w-3.5 text-[#0F766E]" aria-hidden="true" />
+          <Clock className="h-3.5 w-3.5 text-[#DD6E42]" aria-hidden="true" />
           <span>
-            Est. saved: <strong className="text-[#14212B]">{metrics.estimatedSecondsSaved}s</strong>
-            {' '}
+            Est. saved:{' '}
+            <strong className="fs-tabular font-mono text-[#23333A]">{metrics.estimatedSecondsSaved}s</strong>{' '}
             <span className="text-[11px]">(8s/field + 30s/doc − {metrics.elapsedSeconds}s elapsed)</span>
           </span>
         </div>
 
         <div className="flex items-center gap-2">
           {manualElapsedSec !== null && (
-            <span className="rounded bg-[#F5F3EE] px-2 py-0.5 font-mono text-[11px] text-[#14212B]">
+            <span className="fs-tabular rounded border border-[#C0D6DF] bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-[#23333A]">
               Manual trial: {manualElapsedSec}s
             </span>
           )}
           <button
             type="button"
             onClick={toggleManualTimer}
-            className="inline-flex items-center gap-1 rounded border border-[#DFD9CF] px-2 py-1 text-[11px] font-medium text-[#14212B] hover:bg-[#FAF8F5]"
+            className="inline-flex items-center gap-1 rounded border border-[#C0D6DF] bg-white px-2.5 py-1 text-[11px] font-medium text-[#23333A] hover:border-[#DD6E42] hover:bg-[#E8DAB2]/40"
           >
             {manualRunning ? <Square className="h-3 w-3" /> : <Play className="h-3 w-3" />}
             {manualRunning ? 'Stop manual trial' : 'Time manual trial'}
@@ -134,7 +142,7 @@ export function FloatingSummary({ metrics, issueIds, onJumpToField }: FloatingSu
               type="button"
               onClick={() => setManualElapsedSec(null)}
               aria-label="Reset manual timer"
-              className="rounded border border-[#DFD9CF] p-1 text-[#51616E] hover:bg-[#FAF8F5]"
+              className="rounded border border-[#C0D6DF] bg-white p-1 text-[#4F6D7A] hover:border-[#4F6D7A] hover:text-[#23333A]"
             >
               <RotateCcw className="h-3 w-3" />
             </button>

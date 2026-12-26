@@ -1,11 +1,14 @@
 import type { FieldDescriptor } from '../scanner/types';
 
-export type DocumentIntent = 'photo' | 'resume' | 'id' | 'certificate' | 'ambiguous';
+export type DocumentIntent = 'photo' | 'resume' | 'id' | 'certificate' | 'other' | 'ambiguous';
+
+export type OutputDocumentMime = 'image/jpeg' | 'image/png' | 'application/pdf';
 
 export interface ParsedFileConstraints {
   intent: DocumentIntent;
   allowedMimes: string[];
   allowedExtensions: string[];
+  preferredOutputMime?: OutputDocumentMime;
   minBytes?: number;
   maxBytes?: number;
   strictMax: boolean;
@@ -51,6 +54,9 @@ export function detectDocumentIntent(descriptor: FieldDescriptor): DocumentInten
   if (/\b(student\s*id|id\s*card|identity\s*(card|proof)|photo\s*id|college\s*id|govt\s*id)\b/.test(text)) {
     return 'id';
   }
+  if (/\b(signature|sign)\b/.test(text) && !/\b(id|passport|resume)\b/.test(text)) {
+    return 'other';
+  }
   if (/\b(marksheet|transcript|certificate|bonafide)\b/.test(text)) {
     return 'certificate';
   }
@@ -89,6 +95,9 @@ export function parseFileConstraints(descriptor: FieldDescriptor): ParsedFileCon
       } else if (part === '.png' || part === 'image/png') {
         allowedMimes.add('image/png');
         allowedExtensions.add('.png');
+      } else if (part === '.webp' || part === 'image/webp') {
+        allowedMimes.add('image/webp');
+        allowedExtensions.add('.webp');
       } else if (part === 'image/*') {
         allowedMimes.add('image/jpeg');
         allowedMimes.add('image/png');

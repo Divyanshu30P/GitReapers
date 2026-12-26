@@ -14,11 +14,29 @@ const REGION_ALIASES: Record<string, string[]> = {
   'andhra pradesh': ['ap', 'andhra pradesh'],
   kerala: ['kl', 'kerala'],
   india: ['in', 'ind', 'india', 'bharat'],
+  female: ['f', 'female', 'woman', 'girl', 'महिला', 'स्त्री'],
+  male: ['m', 'male', 'man', 'boy', 'पुरुष'],
+  'non-binary': ['nb', 'non-binary', 'non binary', 'other', 'others'],
+  'prefer not to say': ['prefer not to say', 'decline to state', 'rather not say'],
+  '01': ['1', '01', 'jan', 'january'],
+  '02': ['2', '02', 'feb', 'february'],
+  '03': ['3', '03', 'mar', 'march'],
+  '04': ['4', '04', 'apr', 'april'],
+  '05': ['5', '05', 'may'],
+  '06': ['6', '06', 'jun', 'june'],
+  '07': ['7', '07', 'jul', 'july'],
+  '08': ['8', '08', 'aug', 'august'],
+  '09': ['9', '09', 'sep', 'sept', 'september'],
+  '10': ['10', 'oct', 'october'],
+  '11': ['11', 'nov', 'november'],
+  '12': ['12', 'dec', 'december'],
 };
 
 function expandAliases(raw: string): string[] {
   const low = raw.trim().toLowerCase();
   const out = new Set<string>([low]);
+  if (/^0[1-9]$/.test(low)) out.add(String(Number(low)));
+  if (/^[1-9]$/.test(low)) out.add(`0${low}`);
   for (const [canonical, list] of Object.entries(REGION_ALIASES)) {
     if (canonical === low || list.includes(low)) {
       out.add(canonical);

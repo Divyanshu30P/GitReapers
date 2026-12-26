@@ -1,5 +1,6 @@
 import { BookOpen, KeyRound, Lock, ShieldCheck, Sparkles, User } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { OutputDocumentMime } from './documents/constraints';
 import type { PracticeFixtureId } from './fixtures/forms';
 import { buildConceptCatalog } from './matching/concepts';
 import { embeddingClient } from './matching/embeddingClient';
@@ -21,6 +22,7 @@ import {
 import { observeFormMutations, type DomObserverController } from './scanner/changeObserver';
 import { DomTargetRegistry, scanDom } from './scanner/domScanner';
 import type { ScanResult } from './scanner/types';
+import { AmbientMotionLayer } from './ui/AmbientMotionLayer';
 import { FloatingSummary } from './ui/FloatingSummary';
 import { FormLab } from './ui/FormLab';
 import { MappingsAndPrivacy } from './ui/MappingsAndPrivacy';
@@ -53,7 +55,13 @@ export function App() {
 
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [plan, setPlan] = useState<FillPlan | null>(null);
+  const latestPlanRef = useRef<FillPlan | null>(null);
+  const prepareSeqRef = useRef(0);
   const [scanStartedAt, setScanStartedAt] = useState<number | null>(null);
+
+  useEffect(() => {
+    latestPlanRef.current = plan;
+  }, [plan]);
   const [lastApplyReport, setLastApplyReport] = useState<ApplyReport | null>(null);
   const [undoSnapshot, setUndoSnapshot] = useState<UndoSnapshotEntry[]>([]);
 
@@ -297,10 +305,23 @@ export function App() {
     setLiveAnnouncement(`Remembered mapping for "${item.descriptor.primaryLabel}".`);
   };
 
+  const commitPreparedPlan = (nextPlan: FillPlan) => {
+    latestPlanRef.current = nextPlan;
+    setPlan(nextPlan);
+    const seq = ++prepareSeqRef.current;
+    void prepareDocumentsForPlan(nextPlan, readBlobForMode).then((prepared) => {
+      if (seq === prepareSeqRef.current) {
+        latestPlanRef.current = prepared;
+        setPlan(prepared);
+      }
+    });
+  };
+
   const handleChangeMapping = (ephemeralId: string, conceptPath: string) => {
-    if (!plan) return;
+    const basePlan = latestPlanRef.current ?? plan;
+    if (!basePlan) return;
     const chosenConcept = concepts.find((c) => c.path === conceptPath);
-    const updatedItems = plan.items.map((item) => {
+    const updatedItems = basePlan.items.map((item) => {
       if (item.ephemeralId !== ephemeralId) return item;
       const updatedMatch = {
         ...item.match,
@@ -318,12 +339,27 @@ export function App() {
         band: 'review' as const,
         reason: chosenConcept ? `Manually mapped to "${chosenConcept.label}"` : 'Cleared mapping',
       };
-      const next = buildPlanItemForMatch(updatedMatch, profile, conceptPath, Boolean(conceptPath));
+      const next = buildPlanItemForMatch(
+        updatedMatch,
+        profile,
+        conceptPath,
+        item.isFile ? item.approved : Boolean(conceptPath),
+        item.preferredOutputMime,
+      );
       if (!conceptPath) next.skipped = false;
       return next;
     });
-    const nextPlan = { ...plan, items: updatedItems };
-    void prepareDocumentsForPlan(nextPlan, readBlobForMode).then(setPlan);
+    commitPreparedPlan({ ...basePlan, items: updatedItems });
+  };
+
+  const handleChangeFileFormat = (ephemeralId: string, format: 'auto' | OutputDocumentMime) => {
+    const basePlan = latestPlanRef.current ?? plan;
+    if (!basePlan) return;
+    const updatedItems = basePlan.items.map((item) => {
+      if (item.ephemeralId !== ephemeralId) return item;
+      return buildPlanItemForMatch(item.match, profile, item.conceptPath || undefined, item.approved, format);
+    });
+    commitPreparedPlan({ ...basePlan, items: updatedItems });
   };
 
   const handleAddQuickFact = async (ephemeralId: string, label: string, value: string) => {
@@ -414,52 +450,74 @@ export function App() {
   // Locked Landing Screen
   if (mode === 'locked') {
     return (
-      <main className="min-h-screen bg-[#FAF8F5] px-4 py-12 text-[#14212B]">
-        <div className="mx-auto max-w-3xl space-y-8">
-          <header className="space-y-2">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[#DFD9CF] bg-white px-3 py-1 text-xs font-medium text-[#0F766E]">
-              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-              Independent Prototype · 100% Local & Encrypted · Zero Government Affiliation
+      <main className="relative min-h-screen bg-[#EAEAEA] px-4 py-10 text-[#23333A]">
+        <AmbientMotionLayer />
+        <div className="relative z-10 mx-auto max-w-4xl space-y-8">
+          <header className="border-b border-[#C0D6DF] pb-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="inline-flex items-center gap-2 rounded-md border border-[#C0D6DF] bg-white/90 px-2.5 py-1 font-mono text-[11px] font-medium uppercase tracking-wider text-[#23333A] backdrop-blur-xs">
+                <span className="h-2 w-2 rounded-full bg-[#DD6E42]" aria-hidden="true" />
+                Local-First · Zero Cloud AI · AES-256-GCM
+              </div>
+              <span className="font-mono text-[11px] text-[#4F6D7A]">
+                Independent Prototype · No Government Affiliation
+              </span>
             </div>
-            <h1 className="text-3xl font-bold tracking-tight text-[#14212B]">FormSaathi</h1>
-            <p className="text-base text-[#51616E]">
-              Save your details once in a local encrypted vault. On unfamiliar forms, FormSaathi runs a local multilingual embedding model to propose mappings, explains uncertainty, prepares compliant documents, and fills only what you approve.
+
+            <div className="mt-5 flex items-baseline gap-3">
+              <h1 className="text-4xl font-bold tracking-tight text-[#23333A]">FormSaathi</h1>
+              <span className="rounded bg-[#E8DAB2] px-2 py-0.5 font-mono text-xs font-semibold text-[#23333A] ring-1 ring-inset ring-[#4F6D7A]/20">
+                v1.0 LOCAL
+              </span>
+            </div>
+            <p className="mt-2.5 max-w-2xl text-[15px] leading-relaxed text-[#4F6D7A]">
+              Store your structured identity once inside an encrypted browser vault. When you open an unfamiliar portal, FormSaathi runs a local multilingual embedding worker to map fields, prepare compliant attachments, and fill only what you explicitly approve.
             </p>
           </header>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="flex flex-col justify-between rounded-xl border border-[#DFD9CF] bg-white p-6 shadow-sm">
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <div className="fs-reactive flex flex-col justify-between rounded-lg border border-[#C0D6DF] bg-white/92 p-6 shadow-xs backdrop-blur-xs hover:border-[#4F6D7A]/60">
               <div>
-                <div className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-[#F0FDFA] text-[#0F766E]">
-                  <Sparkles className="h-5 w-5" aria-hidden="true" />
+                <div className="flex items-center justify-between">
+                  <div className="inline-flex h-9 w-9 items-center justify-center rounded-md bg-[#E8DAB2]/65 text-[#DD6E42]">
+                    <Sparkles className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#4F6D7A]">
+                    Sandbox · Memory Only
+                  </span>
                 </div>
-                <h2 className="mt-4 text-lg font-semibold">Try fictional profile</h2>
-                <p className="mt-1.5 text-sm text-[#51616E]">
+                <h2 className="mt-4 text-lg font-semibold tracking-tight text-[#23333A]">Try fictional profile</h2>
+                <p className="mt-1.5 text-sm leading-relaxed text-[#4F6D7A]">
                   Explore Scholarship, Internship, Exam Registration, and HTML Import Lab using the fictional Asha Rao profile & synthetic attachments. Keeps any real vault completely untouched.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={handleTryFictionalProfile}
-                className="mt-6 w-full rounded-lg bg-[#0F766E] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0D5E58]"
+                className="fs-btn-tactile mt-6 w-full rounded-md bg-[#DD6E42] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#C95C31]"
               >
                 Try fictional profile
               </button>
             </div>
 
-            <div className="flex flex-col justify-between rounded-xl border border-[#DFD9CF] bg-white p-6 shadow-sm">
+            <div className="fs-reactive-dark flex flex-col justify-between rounded-lg border border-[#4F6D7A] bg-[#4F6D7A]/95 p-6 text-white shadow-xs backdrop-blur-xs">
               <div>
-                <div className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-[#F5F3EE] text-[#14212B]">
-                  <KeyRound className="h-5 w-5" aria-hidden="true" />
+                <div className="flex items-center justify-between">
+                  <div className="inline-flex h-9 w-9 items-center justify-center rounded-md bg-white/15 text-[#E8DAB2]">
+                    <KeyRound className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#C0D6DF]">
+                    IndexedDB · PBKDF2
+                  </span>
                 </div>
-                <h2 className="mt-4 text-lg font-semibold">
+                <h2 className="mt-4 text-lg font-semibold tracking-tight text-white">
                   {hasExistingVault ? 'Unlock private profile' : 'Create private profile'}
                 </h2>
-                <p className="mt-1.5 text-sm text-[#51616E]">
+                <p className="mt-1.5 text-sm leading-relaxed text-[#EAEAEA]">
                   Encrypted locally with Web Crypto AES-256-GCM and a PBKDF2-derived nonextractable key. Your passphrase never leaves your device.
                 </p>
               </div>
-              <div className="mt-6 flex flex-col gap-2">
+              <div className="mt-6 flex flex-col gap-2.5">
                 {hasExistingVault ? (
                   <>
                     <button
@@ -468,7 +526,7 @@ export function App() {
                         setAuthError(null);
                         setAuthDialogMode('unlock');
                       }}
-                      className="w-full rounded-lg border border-[#0F766E] bg-white px-4 py-2.5 text-sm font-semibold text-[#0F766E] hover:bg-[#F0FDFA]"
+                      className="fs-btn-tactile w-full rounded-md bg-[#E8DAB2] px-4 py-2.5 text-sm font-semibold text-[#23333A] hover:bg-white"
                     >
                       Unlock private profile
                     </button>
@@ -478,7 +536,7 @@ export function App() {
                         setAuthError(null);
                         setAuthDialogMode('create');
                       }}
-                      className="text-xs text-[#51616E] hover:underline"
+                      className="text-xs font-medium text-[#C0D6DF] hover:text-white hover:underline"
                     >
                       Or create a fresh private vault
                     </button>
@@ -490,7 +548,7 @@ export function App() {
                       setAuthError(null);
                       setAuthDialogMode('create');
                     }}
-                    className="w-full rounded-lg border border-[#14212B] bg-[#14212B] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#233544]"
+                    className="fs-btn-tactile w-full rounded-md bg-[#E8DAB2] px-4 py-2.5 text-sm font-semibold text-[#23333A] hover:bg-white"
                   >
                     Create private profile
                   </button>
@@ -502,22 +560,25 @@ export function App() {
           {authDialogMode !== 'none' && (
             <form
               onSubmit={(e) => void handleCreateOrUnlockSubmit(e)}
-              className="rounded-xl border border-[#0F766E] bg-white p-6 shadow-sm space-y-4"
+              className="fs-reactive space-y-4 rounded-lg border border-[#DD6E42] bg-white/95 p-6 shadow-xs backdrop-blur-xs"
             >
-              <h3 className="text-base font-semibold">
-                {authDialogMode === 'create' ? 'Set Passphrase for New Private Vault' : 'Unlock Your Private Vault'}
-              </h3>
-              <p className="text-xs text-[#51616E]">
+              <div className="flex items-center justify-between border-b border-[#C0D6DF]/60 pb-3">
+                <h3 className="text-base font-semibold text-[#23333A]">
+                  {authDialogMode === 'create' ? 'Set Passphrase for New Private Vault' : 'Unlock Your Private Vault'}
+                </h3>
+                <span className="font-mono text-[11px] uppercase text-[#4F6D7A]">AES-256-GCM</span>
+              </div>
+              <p className="text-xs text-[#4F6D7A]">
                 Warning: If you forget your passphrase, your encrypted data cannot be recovered. Clearing browser site data also removes IndexedDB storage.
               </p>
               {authError && (
-                <div role="alert" className="rounded-lg bg-[#FEF2F2] px-3 py-2 text-xs text-[#991B1B]">
+                <div role="alert" className="rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#991B1B]">
                   {authError}
                 </div>
               )}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label htmlFor="vault-pass" className="block text-xs font-medium text-[#51616E]">
+                  <label htmlFor="vault-pass" className="block text-xs font-semibold text-[#23333A]">
                     Passphrase
                   </label>
                   <input
@@ -526,12 +587,12 @@ export function App() {
                     autoFocus
                     value={passphrase}
                     onChange={(e) => setPassphrase(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-[#DFD9CF] px-3 py-2 text-sm"
+                    className="mt-1 w-full rounded-md border border-[#C0D6DF] bg-[#EAEAEA]/35 px-3 py-2 text-sm text-[#23333A] focus:border-[#DD6E42] focus:bg-white"
                   />
                 </div>
                 {authDialogMode === 'create' && (
                   <div>
-                    <label htmlFor="vault-pass-confirm" className="block text-xs font-medium text-[#51616E]">
+                    <label htmlFor="vault-pass-confirm" className="block text-xs font-semibold text-[#23333A]">
                       Confirm Passphrase
                     </label>
                     <input
@@ -539,23 +600,23 @@ export function App() {
                       type="password"
                       value={confirmPassphrase}
                       onChange={(e) => setConfirmPassphrase(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-[#DFD9CF] px-3 py-2 text-sm"
+                      className="mt-1 w-full rounded-md border border-[#C0D6DF] bg-[#EAEAEA]/35 px-3 py-2 text-sm text-[#23333A] focus:border-[#DD6E42] focus:bg-white"
                     />
                   </div>
                 )}
               </div>
-              <div className="flex justify-end gap-2">
+              <div className="flex justify-end gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setAuthDialogMode('none')}
-                  className="rounded-lg border border-[#DFD9CF] px-4 py-2 text-xs font-medium"
+                  className="fs-btn-tactile rounded-md border border-[#C0D6DF] px-4 py-2 text-xs font-medium text-[#23333A] hover:bg-[#EAEAEA]/50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={authBusy}
-                  className="rounded-lg bg-[#0F766E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0D5E58] disabled:opacity-60"
+                  className="fs-btn-tactile rounded-md bg-[#4F6D7A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3F5965] disabled:opacity-60"
                 >
                   {authBusy ? 'Deriving key...' : authDialogMode === 'create' ? 'Create Encrypted Vault' : 'Unlock Vault'}
                 </button>
@@ -568,17 +629,21 @@ export function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#FAF8F5] text-[#14212B]">
+    <div className="relative min-h-screen bg-[#EAEAEA] text-[#23333A]">
+      <AmbientMotionLayer />
       <div aria-live="polite" className="sr-only">
         {liveAnnouncement}
       </div>
 
       {/* Top Navigation */}
-      <header className="border-b border-[#DFD9CF] bg-white" data-formsaathi-ui="true">
+      <header className="relative z-10 border-b border-[#C0D6DF] bg-white/92 backdrop-blur-xs" data-formsaathi-ui="true">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-3">
-            <span className="text-lg font-bold tracking-tight text-[#14212B]">FormSaathi</span>
-            <span className="rounded-full bg-[#F0FDFA] px-2.5 py-0.5 text-xs font-medium text-[#0F766E]">
+            <span className="inline-flex items-center gap-2 text-lg font-bold tracking-tight text-[#23333A]">
+              <span className="h-2.5 w-2.5 rounded-full bg-[#DD6E42]" aria-hidden="true" />
+              FormSaathi
+            </span>
+            <span className="rounded-md bg-[#E8DAB2]/70 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#23333A] ring-1 ring-inset ring-[#4F6D7A]/20">
               {mode === 'demo' ? 'Fictional Demo (Asha Rao)' : 'Private Encrypted Vault'}
             </span>
           </div>
@@ -587,8 +652,10 @@ export function App() {
             <button
               type="button"
               onClick={() => setActiveTab('form-lab')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
-                activeTab === 'form-lab' ? 'bg-[#0F766E] text-white' : 'text-[#14212B] hover:bg-[#FAF8F5]'
+              className={`fs-btn-tactile inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${
+                activeTab === 'form-lab'
+                  ? 'bg-[#4F6D7A] text-white'
+                  : 'text-[#4F6D7A] hover:bg-[#C0D6DF]/35 hover:text-[#23333A]'
               }`}
             >
               <BookOpen className="h-3.5 w-3.5" /> Form Lab
@@ -596,8 +663,10 @@ export function App() {
             <button
               type="button"
               onClick={() => setActiveTab('profile')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
-                activeTab === 'profile' ? 'bg-[#0F766E] text-white' : 'text-[#14212B] hover:bg-[#FAF8F5]'
+              className={`fs-btn-tactile inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${
+                activeTab === 'profile'
+                  ? 'bg-[#4F6D7A] text-white'
+                  : 'text-[#4F6D7A] hover:bg-[#C0D6DF]/35 hover:text-[#23333A]'
               }`}
             >
               <User className="h-3.5 w-3.5" /> Profile
@@ -605,8 +674,10 @@ export function App() {
             <button
               type="button"
               onClick={() => setActiveTab('mappings')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
-                activeTab === 'mappings' ? 'bg-[#0F766E] text-white' : 'text-[#14212B] hover:bg-[#FAF8F5]'
+              className={`fs-btn-tactile inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${
+                activeTab === 'mappings'
+                  ? 'bg-[#4F6D7A] text-white'
+                  : 'text-[#4F6D7A] hover:bg-[#C0D6DF]/35 hover:text-[#23333A]'
               }`}
             >
               <ShieldCheck className="h-3.5 w-3.5" /> Mappings & Privacy ({rules.length})
@@ -617,7 +688,7 @@ export function App() {
                 if (mode === 'private') vaultService.lock();
                 else setMode('locked');
               }}
-              className="ml-2 inline-flex items-center gap-1 rounded-lg border border-[#DFD9CF] px-2.5 py-1.5 text-xs font-medium text-[#51616E] hover:bg-[#FAF8F5]"
+              className="fs-btn-tactile ml-2 inline-flex items-center gap-1 rounded-md border border-[#C0D6DF] px-2.5 py-1.5 text-xs font-medium text-[#4F6D7A] hover:border-[#4F6D7A] hover:text-[#23333A]"
             >
               <Lock className="h-3.5 w-3.5" />
               {mode === 'private' ? 'Lock' : 'Exit demo'}
@@ -627,7 +698,7 @@ export function App() {
       </header>
 
       {/* Main Workspace */}
-      <main className="mx-auto max-w-7xl px-4 py-6">
+      <main className="relative z-10 mx-auto max-w-7xl px-4 py-6">
         {activeTab === 'form-lab' ? (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             <div className="space-y-4 lg:col-span-7">
@@ -674,6 +745,7 @@ export function App() {
                   });
                 }}
                 onChangeMapping={handleChangeMapping}
+                onChangeFileFormat={handleChangeFileFormat}
                 onRememberMapping={handleRememberMapping}
                 onSkipField={(id) => {
                   if (!plan) return;

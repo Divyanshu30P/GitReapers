@@ -8,6 +8,7 @@ const MODEL_ID = 'Xenova/paraphrase-multilingual-MiniLM-L12-v2';
 const PINNED_REV = '2c4055b12046f11709e9df2c122e59ffbdc2f900';
 const MODEL_DIR = path.join(ROOT, 'public', 'models', 'Xenova', 'paraphrase-multilingual-MiniLM-L12-v2');
 const ORT_DIR = path.join(ROOT, 'public', 'ort');
+const PDFJS_DIR = path.join(ROOT, 'public', 'pdfjs');
 
 const MODEL_FILES = [
   'config.json',
@@ -63,6 +64,13 @@ function copyOrtAssets() {
 
   const copied = fs.readdirSync(ORT_DIR);
   console.log(`[ort] Copied ${copied.length} runtime assets to public/ort/`);
+
+  const pdfWorkerSrc = path.join(ROOT, 'node_modules', 'pdfjs-dist', 'build', 'pdf.worker.min.mjs');
+  if (fs.existsSync(pdfWorkerSrc)) {
+    fs.mkdirSync(PDFJS_DIR, { recursive: true });
+    fs.copyFileSync(pdfWorkerSrc, path.join(PDFJS_DIR, 'pdf.worker.min.mjs'));
+    console.log('[pdfjs] Copied pdf.worker.min.mjs to public/pdfjs/');
+  }
 }
 
 async function main() {

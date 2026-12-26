@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { parseFileConstraints } from '../documents/constraints';
-import { isPdfBytes, prepareCompliantDocument, readPngDimensions } from '../documents/processor';
+import { buildPdfFromJpegBytes, isPdfBytes, prepareCompliantDocument, readPngDimensions } from '../documents/processor';
+import { buildPlanItemForMatch } from '../planner/planner';
 import type { FieldDescriptor } from '../scanner/types';
 import { transformDateForField } from '../transforms/dates';
 import { transformNameForConcept } from '../transforms/names';
 import { resolveOptionMatch, validateValueAgainstConstraints } from '../transforms/options';
 import { transformPhoneForField, transformPostalCode } from '../transforms/phones';
 import { computeCgpaValue, computeConvertedPercentage } from '../transforms/scores';
-import { createSyntheticPdf, createSyntheticPng } from '../vault/demoFixtures';
+import { createDemoBundle, createSyntheticPdf, createSyntheticPng } from '../vault/demoFixtures';
 
 function makeDescriptor(overrides: Partial<FieldDescriptor>): FieldDescriptor {
   return {
@@ -230,5 +231,58 @@ describe('Transformations, Validation & Document Constraints', () => {
       }),
     );
     expect(ambiguous.intent).toBe('ambiguous');
+  });
+
+  it('builds valid single-page PDF from JPEG bytes and allows explicit document mapping into ambiguous sections', () => {
+    const fakeJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+    const pdfBytes = buildPdfFromJpegBytes(fakeJpeg, 400, 300);
+    expect(isPdfBytes(pdfBytes)).toBe(true);
+    const pdfText = new TextDecoder('latin1').decode(pdfBytes);
+    expect(pdfText).toContain('/DCTDecode');
+    expect(pdfText).toContain('%%EOF');
+
+    const demo = createDemoBundle();
+    const ambDesc = makeDescriptor({
+      controlKind: 'file',
+      primaryLabel: 'Supporting Document Upload',
+      helperText: 'Attach document',
+    });
+    const autoBlocked = buildPlanItemForMatch(
+      {
+        ephemeralId: 'f1',
+        descriptor: ambDesc,
+        best: null,
+        candidates: [],
+        runnerUpMargin: 0,
+        band: 'ask',
+        method: 'unresolved',
+        evidence: [],
+        reason: 'ambiguous',
+      },
+      demo.profile,
+    );
+    expect(autoBlocked.conceptPath).toBe('');
+
+    const manualAllowed = buildPlanItemForMatch(
+      {
+        ephemeralId: 'f1',
+        descriptor: ambDesc,
+        best: null,
+        candidates: [],
+        runnerUpMargin: 0,
+        band: 'review',
+        method: 'exact-alias',
+        evidence: [],
+        reason: 'User selected ID card',
+      },
+      demo.profile,
+      'documents.id',
+      true,
+      'application/pdf',
+    );
+    expect(manualAllowed.validationError).toBeUndefined();
+    expect(manualAllowed.conceptPath).toBe('documents.id');
+    expect(manualAllowed.preferredOutputMime).toBe('application/pdf');
+    expect(manualAllowed.approved).toBe(true);
   });
 });

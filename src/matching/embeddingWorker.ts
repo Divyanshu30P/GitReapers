@@ -12,6 +12,7 @@ function configureOfflineLocalEnv(baseUrl: string) {
   // Relative path ensures transformers.js v4 treats localPath as local (!isValidUrl(http/https))
   env.localModelPath = '/models/';
   env.useBrowserCache = false;
+  env.useWasmCache = false;
   if (env.backends?.onnx?.wasm) {
     env.backends.onnx.wasm.wasmPaths = {
       mjs: `${normalizedBase}ort/ort-wasm-simd-threaded.asyncify.mjs`,

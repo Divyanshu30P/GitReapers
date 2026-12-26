@@ -14,6 +14,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import type { OutputDocumentMime } from '../documents/constraints';
 import type { ConceptEntry, ModelStatus } from '../matching/types';
 import type { ApplyReport, FillPlan, PlannedActionItem } from '../planner/planner';
 import type { ScanResult } from '../scanner/types';
@@ -30,6 +31,7 @@ interface ReviewPanelProps {
   onScan: () => Promise<void>;
   onToggleApprove: (ephemeralId: string, approved: boolean) => void;
   onChangeMapping: (ephemeralId: string, conceptPath: string) => void;
+  onChangeFileFormat?: (ephemeralId: string, format: 'auto' | OutputDocumentMime) => void;
   onRememberMapping: (item: PlannedActionItem, relationNote?: string) => Promise<void>;
   onSkipField: (ephemeralId: string) => void;
   onAddQuickFact: (ephemeralId: string, label: string, value: string) => Promise<void>;
@@ -49,6 +51,7 @@ export function ReviewPanel({
   onScan,
   onToggleApprove,
   onChangeMapping,
+  onChangeFileFormat,
   onRememberMapping,
   onSkipField,
   onAddQuickFact,
@@ -114,26 +117,27 @@ export function ReviewPanel({
     <aside
       aria-label="FormSaathi Review Panel"
       data-formsaathi-ui="true"
-      className="rounded-xl border border-[#DFD9CF] bg-white p-4 shadow-sm lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto"
+      className="fs-reactive rounded-lg border border-[#C0D6DF] bg-white/95 p-4 shadow-xs backdrop-blur-xs lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto"
     >
       {/* Header & Model Status */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EFEAE2] pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#C0D6DF]/70 pb-3">
         <div>
-          <h2 className="text-base font-semibold text-[#14212B]">Review & Fill</h2>
+          <h2 className="text-base font-bold tracking-tight text-[#23333A]">Review & Fill</h2>
           <div className="mt-1 flex items-center gap-1.5 text-xs">
-            <Cpu className="h-3.5 w-3.5 text-[#0F766E]" aria-hidden="true" />
+            <Cpu className="h-3.5 w-3.5 text-[#4F6D7A]" aria-hidden="true" />
             {modelStatus === 'ready' && (
-              <span className="rounded-full bg-[#ECFDF5] px-2 py-0.5 font-medium text-[#065F46]">
+              <span className="inline-flex items-center gap-1.5 rounded bg-[#ECFDF5] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#065F46] ring-1 ring-inset ring-[#A7F3D0]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#10B981]" aria-hidden="true" />
                 Local AI ready
               </span>
             )}
             {modelStatus === 'loading' && (
-              <span className="rounded-full bg-[#FFFBEB] px-2 py-0.5 font-medium text-[#92400E]">
+              <span className="rounded bg-[#E8DAB2] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#23333A]">
                 Loading model
               </span>
             )}
             {modelStatus === 'rules-only' && (
-              <span className="rounded-full bg-[#F5F3EE] px-2 py-0.5 font-medium text-[#51616E]" title={modelError ?? undefined}>
+              <span className="rounded bg-[#EAEAEA] px-2 py-0.5 font-mono text-[11px] font-medium text-[#4F6D7A] ring-1 ring-inset ring-[#C0D6DF]" title={modelError ?? undefined}>
                 Rules only
               </span>
             )}
@@ -145,7 +149,7 @@ export function ReviewPanel({
             type="button"
             disabled={scanning}
             onClick={() => void handleScanClick()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0D5E58] disabled:opacity-60"
+            className="fs-btn-tactile inline-flex items-center gap-1.5 rounded-md bg-[#DD6E42] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#C95C31] disabled:opacity-60"
           >
             {plan ? <RefreshCw className="h-3.5 w-3.5" /> : <ScanSearch className="h-3.5 w-3.5" />}
             {scanning ? 'Scanning...' : plan ? 'Rescan' : 'Scan Form'}
@@ -155,7 +159,7 @@ export function ReviewPanel({
             <button
               type="button"
               onClick={onUndo}
-              className="inline-flex items-center gap-1 rounded-lg border border-[#DFD9CF] px-2.5 py-1.5 text-xs font-medium text-[#14212B] hover:bg-[#FAF8F5]"
+              className="inline-flex items-center gap-1 rounded-md border border-[#C0D6DF] bg-white px-2.5 py-1.5 text-xs font-medium text-[#23333A] hover:border-[#4F6D7A] hover:bg-[#EAEAEA]/45"
             >
               <Undo2 className="h-3.5 w-3.5" />
               Undo batch
@@ -165,35 +169,35 @@ export function ReviewPanel({
       </div>
 
       {/* Live fill disclosure */}
-      <div className="mt-3 rounded-lg bg-[#FAF8F5] px-3 py-2 text-[11px] text-[#51616E]">
-        <strong className="text-[#14212B]">Review before filling:</strong> Destination scripts on live websites can read filled values immediately, even before submission. Undo cannot revoke data already transmitted by a live page.
+      <div className="mt-3 rounded-md border border-[#E8DAB2] bg-[#E8DAB2]/45 px-3 py-2 text-[11px] leading-relaxed text-[#23333A]">
+        <strong>Review before filling:</strong> Destination scripts on live websites can read filled values immediately, even before submission. Undo cannot revoke data already transmitted by a live page.
       </div>
 
       {allEligibleHandled && (
-        <div role="status" className="mt-3 flex items-center gap-2 rounded-lg border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2.5 text-xs font-medium text-[#065F46]">
-          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <div role="status" className="mt-3 flex items-center gap-2 rounded-md border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2.5 text-xs font-semibold text-[#065F46]">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-[#059669]" aria-hidden="true" />
           Review complete — verified fills applied. Inspect the form and submit manually when ready.
         </div>
       )}
 
       {!plan ? (
-        <div className="py-8 text-center text-sm text-[#51616E]">
-          Click <strong>Scan Form</strong> to discover fields on the active form using local semantic matching.
+        <div className="py-10 text-center text-sm text-[#4F6D7A]">
+          Click <strong className="text-[#23333A]">Scan Form</strong> to discover fields on the active form using local semantic matching.
         </div>
       ) : (
         <div className="mt-4 space-y-3">
           {/* Action Bar */}
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-[#EFEAE2] bg-[#FAF8F5] px-3 py-2">
-            <span className="text-xs text-[#14212B]">
-              <strong>{approvedCount}</strong> approved to fill
+          <div className="flex items-center justify-between gap-2 rounded-md border border-[#C0D6DF] bg-[#C0D6DF]/35 px-3 py-2">
+            <span className="fs-tabular text-xs text-[#23333A]">
+              <strong className="font-mono">{approvedCount}</strong> approved to fill
             </span>
             <button
               type="button"
               disabled={approvedCount === 0}
               onClick={onFillApproved}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0D5E58] disabled:bg-[#C7BFB3]"
+              className="fs-btn-tactile inline-flex items-center gap-1.5 rounded-md bg-[#4F6D7A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3F5965] disabled:bg-[#C0D6DF] disabled:text-[#4F6D7A]"
             >
-              <Sparkles className="h-3.5 w-3.5" />
+              <Sparkles className="h-3.5 w-3.5 text-[#E8DAB2]" />
               Fill approved ({approvedCount})
             </button>
           </div>
@@ -204,16 +208,25 @@ export function ReviewPanel({
               item.statusColor === 'green'
                 ? 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]'
                 : item.statusColor === 'amber'
-                  ? 'bg-[#FFFBEB] text-[#92400E] border-[#FCD34D]'
+                  ? 'bg-[#E8DAB2]/75 text-[#23333A] border-[#DD6E42]/50'
                   : item.statusColor === 'red'
                     ? 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]'
-                    : 'bg-[#F5F3EE] text-[#51616E] border-[#DFD9CF]';
+                    : 'bg-[#EAEAEA] text-[#4F6D7A] border-[#C0D6DF]';
+
+            const leftAccent =
+              item.statusColor === 'green'
+                ? 'border-l-[3px] border-l-[#059669]'
+                : item.statusColor === 'amber'
+                  ? 'border-l-[3px] border-l-[#DD6E42]'
+                  : item.statusColor === 'red'
+                    ? 'border-l-[3px] border-l-[#DC2626]'
+                    : 'border-l-[3px] border-l-[#4F6D7A]';
 
             return (
               <div
                 key={item.ephemeralId}
-                className={`rounded-lg border p-3 text-xs transition-colors ${
-                  item.skipped ? 'border-[#EFEAE2] bg-[#FAF8F5] opacity-70' : 'border-[#DFD9CF] bg-white'
+                className={`rounded-lg border p-3 text-xs transition-colors ${leftAccent} ${
+                  item.skipped ? 'border-[#C0D6DF]/70 bg-[#EAEAEA]/60 opacity-75' : 'border-[#C0D6DF] bg-white'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -221,19 +234,19 @@ export function ReviewPanel({
                     <button
                       type="button"
                       onClick={() => onJumpToField(item.ephemeralId)}
-                      className="text-left font-semibold text-[#14212B] hover:text-[#0F766E] hover:underline"
+                      className="text-left font-semibold text-[#23333A] hover:text-[#DD6E42] hover:underline"
                     >
                       {item.descriptor.primaryLabel}
                     </button>
-                    <div className="text-[11px] text-[#51616E]">
+                    <div className="text-[11px] text-[#4F6D7A]">
                       {item.descriptor.sectionHeading || item.descriptor.fieldsetLegend || 'General'} · {item.descriptor.controlKind}
                       {item.descriptor.constraints.required ? ' · Required' : ''}
                     </div>
                   </div>
 
-                  <span className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${badgeStyle}`}>
-                    {item.statusColor === 'green' && <CheckCircle2 className="h-3 w-3" />}
-                    {item.statusColor === 'amber' && <AlertTriangle className="h-3 w-3" />}
+                  <span className={`inline-flex shrink-0 items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold ${badgeStyle}`}>
+                    {item.statusColor === 'green' && <CheckCircle2 className="h-3 w-3 text-[#059669]" />}
+                    {item.statusColor === 'amber' && <AlertTriangle className="h-3 w-3 text-[#DD6E42]" />}
                     {item.statusColor === 'red' && <XCircle className="h-3 w-3" />}
                     {item.verified
                       ? 'Verified'
@@ -249,64 +262,87 @@ export function ReviewPanel({
 
                 {!item.skipped && (
                   <>
-                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded bg-[#FAF8F5] px-2.5 py-1.5">
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded border border-[#C0D6DF]/60 bg-[#EAEAEA]/45 px-2.5 py-1.5">
                       <div>
-                        <span className="text-[#51616E]">Fact: </span>
-                        <code className="font-mono text-[11px] font-medium text-[#0F766E]">
+                        <span className="text-[#4F6D7A]">Fact: </span>
+                        <code className="rounded bg-[#C0D6DF]/55 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#23333A]">
                           {item.conceptPath || 'Unmapped'}
                         </code>
                       </div>
-                      <div className="font-mono text-[11px] text-[#14212B]" title="Masked preview">
+                      <div className="font-mono text-[11px] font-medium text-[#23333A]" title="Masked preview">
                         {item.maskedPreview}
                       </div>
                     </div>
 
-                    <div className="mt-1.5 text-[11px] text-[#51616E]">
-                      <strong>Why:</strong> {item.match.reason}
+                    <div className="mt-1.5 text-[11px] text-[#4F6D7A]">
+                      <strong className="text-[#23333A]">Why:</strong> {item.match.reason}
                     </div>
 
                     {item.conversionNote && (
-                      <div className="mt-1 rounded bg-[#F0FDFA] px-2 py-1 text-[11px] text-[#0F766E]">
+                      <div className="mt-1 rounded border border-[#C0D6DF] bg-[#C0D6DF]/30 px-2 py-1 text-[11px] text-[#23333A]">
                         <strong>Transform:</strong> {item.conversionNote}
                       </div>
                     )}
 
                     {item.warning && (
-                      <div className="mt-1 rounded bg-[#FFFBEB] px-2 py-1 text-[11px] text-[#92400E]">
+                      <div className="mt-1 rounded border border-[#DD6E42]/45 bg-[#E8DAB2]/60 px-2 py-1 text-[11px] text-[#23333A]">
                         {item.warning}
                       </div>
                     )}
 
                     {item.validationError && (
-                      <div className="mt-1 rounded bg-[#FEF2F2] px-2 py-1 text-[11px] text-[#991B1B]">
+                      <div className="mt-1 rounded border border-[#FECACA] bg-[#FEF2F2] px-2 py-1 text-[11px] text-[#991B1B]">
                         {item.validationError}
                       </div>
                     )}
 
-                    {/* Document preview if image or prepared file */}
-                    {item.isFile && item.preparedDocument && (
-                      <div className="mt-2 rounded border border-[#EFEAE2] bg-[#FAF8F5] p-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5 font-medium text-[#14212B]">
-                            <FileText className="h-3.5 w-3.5 text-[#0F766E]" />
-                            {item.preparedDocument.originalBytes.toLocaleString()} B →{' '}
-                            {item.preparedDocument.outputBytes.toLocaleString()} B ({item.preparedDocument.outputMime})
-                          </div>
-                          {item.preparedDocument.ok && (
+                    {/* Document preview & format converter if file */}
+                    {item.isFile && (
+                      <div className="mt-2 space-y-2 rounded border border-[#C0D6DF] bg-[#EAEAEA]/35 p-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="flex items-center gap-1.5 text-[11px] font-medium text-[#23333A]">
+                            <span>Target format:</span>
+                            <select
+                              aria-label={`Target format for ${item.descriptor.primaryLabel}`}
+                              value={item.preferredOutputMime ?? 'auto'}
+                              onChange={(e) =>
+                                onChangeFileFormat?.(
+                                  item.ephemeralId,
+                                  e.target.value as 'auto' | OutputDocumentMime,
+                                )
+                              }
+                              className="rounded border border-[#C0D6DF] bg-white px-1.5 py-0.5 text-[11px] font-semibold text-[#23333A]"
+                            >
+                              <option value="auto">Auto (match field)</option>
+                              <option value="image/png">PNG (.png)</option>
+                              <option value="image/jpeg">JPEG (.jpg)</option>
+                              <option value="application/pdf">PDF (.pdf)</option>
+                            </select>
+                          </label>
+
+                          {item.preparedDocument?.ok && (
                             <button
                               type="button"
                               onClick={() => downloadPreparedCopy(item)}
-                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0F766E] hover:underline"
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#DD6E42] hover:underline"
                             >
                               <Download className="h-3 w-3" /> Save copy
                             </button>
                           )}
                         </div>
+
+                        {item.preparedDocument && (
+                          <div className="fs-tabular flex items-center gap-1.5 font-medium text-[#23333A]">
+                            <FileText className="h-3.5 w-3.5 shrink-0 text-[#DD6E42]" />
+                            {item.preparedDocument.originalBytes.toLocaleString()} B →{' '}
+                            {item.preparedDocument.outputBytes.toLocaleString()} B ({item.preparedDocument.outputMime})
+                          </div>
+                        )}
                         {previewUrls[item.ephemeralId] && (
                           <img
                             src={previewUrls[item.ephemeralId]}
                             alt={`Prepared preview for ${item.descriptor.primaryLabel}`}
-                            className="mt-2 max-h-24 rounded border border-[#DFD9CF] object-contain"
+                            className="max-h-24 rounded border border-[#C0D6DF] object-contain"
                           />
                         )}
                       </div>
@@ -314,8 +350,8 @@ export function ReviewPanel({
 
                     {/* Guardian quick disambiguation when guardian is blank */}
                     {item.conceptPath === 'family.guardianName' && item.validationError && (
-                      <div className="mt-2 flex flex-wrap gap-1.5 rounded bg-[#FFFBEB] p-2">
-                        <span className="text-[11px] text-[#92400E]">Use Father as Guardian here?</span>
+                      <div className="mt-2 flex flex-wrap gap-1.5 rounded border border-[#DD6E42]/45 bg-[#E8DAB2]/60 p-2">
+                        <span className="text-[11px] text-[#23333A]">Use Father as Guardian here?</span>
                         <button
                           type="button"
                           onClick={() => {
@@ -325,7 +361,7 @@ export function ReviewPanel({
                               'Father confirmed as Guardian',
                             );
                           }}
-                          className="rounded bg-[#0F766E] px-2 py-0.5 text-[11px] font-medium text-white"
+                          className="rounded bg-[#DD6E42] px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-[#C95C31]"
                         >
                           Use Father & remember
                         </button>
@@ -333,14 +369,14 @@ export function ReviewPanel({
                     )}
 
                     {/* Controls row */}
-                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#EFEAE2] pt-2">
-                      <label className="flex items-center gap-1.5 font-medium text-[#14212B]">
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#C0D6DF]/55 pt-2">
+                      <label className="flex items-center gap-1.5 font-semibold text-[#23333A]">
                         <input
                           type="checkbox"
                           checked={item.approved}
                           disabled={Boolean(item.validationError) || !item.conceptPath}
                           onChange={(e) => onToggleApprove(item.ephemeralId, e.target.checked)}
-                          className="h-3.5 w-3.5 accent-[#0F766E]"
+                          className="h-3.5 w-3.5 accent-[#DD6E42]"
                         />
                         Approve fill
                       </label>
@@ -350,7 +386,7 @@ export function ReviewPanel({
                           aria-label={`Choose another fact for ${item.descriptor.primaryLabel}`}
                           value={item.conceptPath}
                           onChange={(e) => onChangeMapping(item.ephemeralId, e.target.value)}
-                          className="max-w-[155px] rounded border border-[#DFD9CF] bg-white px-1.5 py-1 text-[11px]"
+                          className="max-w-[155px] rounded border border-[#C0D6DF] bg-white px-1.5 py-1 text-[11px] text-[#23333A]"
                         >
                           <option value="">Choose another fact…</option>
                           {concepts
@@ -370,7 +406,7 @@ export function ReviewPanel({
                             setQuickFactValue('');
                           }}
                           title="Add a fact"
-                          className="inline-flex items-center gap-0.5 rounded border border-[#DFD9CF] px-1.5 py-1 text-[11px] text-[#14212B] hover:bg-[#FAF8F5]"
+                          className="inline-flex items-center gap-0.5 rounded border border-[#C0D6DF] px-1.5 py-1 text-[11px] font-medium text-[#23333A] hover:bg-[#EAEAEA]/60"
                         >
                           <Plus className="h-3 w-3" /> Add fact
                         </button>
@@ -380,16 +416,16 @@ export function ReviewPanel({
                             type="button"
                             onClick={() => void onRememberMapping(item)}
                             title="Remember this mapping for this context"
-                            className="inline-flex items-center gap-0.5 rounded border border-[#DFD9CF] px-1.5 py-1 text-[11px] text-[#0F766E] hover:bg-[#F0FDFA]"
+                            className="inline-flex items-center gap-0.5 rounded border border-[#4F6D7A]/40 bg-[#C0D6DF]/40 px-1.5 py-1 text-[11px] font-semibold text-[#23333A] hover:bg-[#C0D6DF]/75"
                           >
-                            <BookmarkPlus className="h-3 w-3" /> Remember
+                            <BookmarkPlus className="h-3 w-3 text-[#4F6D7A]" /> Remember
                           </button>
                         )}
 
                         <button
                           type="button"
                           onClick={() => onSkipField(item.ephemeralId)}
-                          className="inline-flex items-center gap-0.5 rounded border border-[#DFD9CF] px-1.5 py-1 text-[11px] text-[#51616E] hover:bg-[#FAF8F5]"
+                          className="inline-flex items-center gap-0.5 rounded border border-[#C0D6DF] px-1.5 py-1 text-[11px] text-[#4F6D7A] hover:bg-[#EAEAEA]/60"
                         >
                           <SkipForward className="h-3 w-3" /> Skip
                         </button>
@@ -397,22 +433,22 @@ export function ReviewPanel({
                     </div>
 
                     {quickFactTargetId === item.ephemeralId && (
-                      <div className="mt-2 space-y-1.5 rounded border border-[#0F766E] bg-[#F0FDFA] p-2">
-                        <div className="text-[11px] font-semibold text-[#0F766E]">Add custom fact & map here</div>
+                      <div className="mt-2 space-y-1.5 rounded border border-[#DD6E42] bg-[#E8DAB2]/45 p-2">
+                        <div className="text-[11px] font-semibold text-[#23333A]">Add custom fact & map here</div>
                         <div className="flex flex-wrap gap-1.5">
                           <input
                             type="text"
                             value={quickFactLabel}
                             onChange={(e) => setQuickFactLabel(e.target.value)}
                             placeholder="Fact label"
-                            className="flex-1 rounded border border-[#DFD9CF] bg-white px-2 py-1 text-xs"
+                            className="flex-1 rounded border border-[#C0D6DF] bg-white px-2 py-1 text-xs text-[#23333A]"
                           />
                           <input
                             type="text"
                             value={quickFactValue}
                             onChange={(e) => setQuickFactValue(e.target.value)}
                             placeholder="Value"
-                            className="flex-1 rounded border border-[#DFD9CF] bg-white px-2 py-1 text-xs"
+                            className="flex-1 rounded border border-[#C0D6DF] bg-white px-2 py-1 text-xs text-[#23333A]"
                           />
                           <button
                             type="button"
@@ -422,14 +458,14 @@ export function ReviewPanel({
                                 setQuickFactTargetId(null);
                               }
                             }}
-                            className="rounded bg-[#0F766E] px-2.5 py-1 text-xs font-medium text-white"
+                            className="rounded bg-[#DD6E42] px-2.5 py-1 text-xs font-semibold text-white"
                           >
                             Save
                           </button>
                           <button
                             type="button"
                             onClick={() => setQuickFactTargetId(null)}
-                            className="rounded border border-[#DFD9CF] bg-white px-2 py-1 text-xs"
+                            className="rounded border border-[#C0D6DF] bg-white px-2 py-1 text-xs text-[#23333A]"
                           >
                             Cancel
                           </button>
@@ -444,7 +480,7 @@ export function ReviewPanel({
                     <button
                       type="button"
                       onClick={() => onChangeMapping(item.ephemeralId, item.conceptPath || item.match.best?.concept.path || '')}
-                      className="text-[11px] text-[#0F766E] hover:underline"
+                      className="text-[11px] font-semibold text-[#DD6E42] hover:underline"
                     >
                       Restore field
                     </button>
@@ -456,17 +492,17 @@ export function ReviewPanel({
 
           {/* Blocked & Unsupported Readout */}
           {scanResult && (scanResult.blocked.length > 0 || scanResult.unsupported.length > 0) && (
-            <div className="rounded-lg border border-[#EFEAE2] bg-[#FAF8F5] p-3 text-[11px] text-[#51616E]">
-              <div className="font-semibold text-[#14212B]">Protected / Manual Controls</div>
+            <div className="rounded-md border border-[#C0D6DF] bg-[#EAEAEA]/45 p-3 text-[11px] text-[#4F6D7A]">
+              <div className="font-semibold text-[#23333A]">Protected / Manual Controls</div>
               <ul className="mt-1 space-y-1">
                 {scanResult.blocked.map((b) => (
                   <li key={b.ephemeralId}>
-                    <strong>Blocked:</strong> {b.primaryLabel} — {b.blockedReason}
+                    <strong className="text-[#23333A]">Blocked:</strong> {b.primaryLabel} — {b.blockedReason}
                   </li>
                 ))}
                 {scanResult.unsupported.map((u) => (
                   <li key={u.ephemeralId}>
-                    <strong>Unsupported:</strong> {u.primaryLabel} — {u.unsupportedReason}
+                    <strong className="text-[#23333A]">Unsupported:</strong> {u.primaryLabel} — {u.unsupportedReason}
                   </li>
                 ))}
               </ul>
