@@ -29,6 +29,16 @@ const RULES_RECORD_ID = 'learned-rules';
 
 export type VaultMode = 'locked' | 'demo' | 'private';
 
+export class VaultAlreadyExistsError extends Error {
+  readonly code: 'SAME_PASSPHRASE_EXISTS' | 'DIFFERENT_VAULT_EXISTS';
+
+  constructor(code: 'SAME_PASSPHRASE_EXISTS' | 'DIFFERENT_VAULT_EXISTS', message: string) {
+    super(message);
+    this.name = 'VaultAlreadyExistsError';
+    this.code = code;
+  }
+}
+
 export interface UnlockedVaultState {
   mode: VaultMode;
   profile: Profile;
@@ -116,11 +126,45 @@ class VaultService {
     return Boolean(meta);
   }
 
+  private async verifyMetaKey(meta: VaultMetaRow, key: CryptoKey): Promise<boolean> {
+    try {
+      const check = await decryptJson<{ magic: string }>(
+        key,
+        meta.keyCheckIv,
+        meta.keyCheckCiphertext,
+        KEY_CHECK_RECORD_ID,
+        meta.version,
+      );
+      return check.magic === 'formsaathi-vault-ok';
+    } catch {
+      return false;
+    }
+  }
+
   async createPrivateVault(
     passphrase: string,
     initialProfile?: Profile,
     iterations: number = DEFAULT_PBKDF2_ITERATIONS,
+    options?: { allowOverwriteExisting?: boolean },
   ): Promise<{ profile: Profile; rules: LearnedRule[] }> {
+    const existingMeta = await vaultDb.vaultMeta.get('primary');
+    if (existingMeta) {
+      const candidateKey = await deriveVaultKey(passphrase, existingMeta.salt, existingMeta.iterations);
+      const matchesSame = await this.verifyMetaKey(existingMeta, candidateKey);
+      if (matchesSame) {
+        throw new VaultAlreadyExistsError(
+          'SAME_PASSPHRASE_EXISTS',
+          'A private vault with this passphrase already exists. Your saved profile was NOT deleted — unlock it instead.',
+        );
+      }
+      if (!options?.allowOverwriteExisting) {
+        throw new VaultAlreadyExistsError(
+          'DIFFERENT_VAULT_EXISTS',
+          'An encrypted private vault already exists in this browser. Replacing it will delete the previous vault.',
+        );
+      }
+    }
+
     const profile = ProfileSchema.parse(initialProfile ?? createEmptyProfile());
     const rules: LearnedRule[] = [];
 
@@ -180,22 +224,14 @@ class VaultService {
   async unlockPrivateVault(passphrase: string): Promise<{ profile: Profile; rules: LearnedRule[] }> {
     const meta = await vaultDb.vaultMeta.get('primary');
     if (!meta) {
-      throw new Error('No private vault exists yet.');
+      throw new Error(
+        'No private vault exists in this origin yet. Create one here or import/sync your encrypted backup.',
+      );
     }
 
     const key = await deriveVaultKey(passphrase, meta.salt, meta.iterations);
-    try {
-      const check = await decryptJson<{ magic: string }>(
-        key,
-        meta.keyCheckIv,
-        meta.keyCheckCiphertext,
-        KEY_CHECK_RECORD_ID,
-        meta.version,
-      );
-      if (check.magic !== 'formsaathi-vault-ok') {
-        throw new Error('Invalid vault header.');
-      }
-    } catch {
+    const verified = await this.verifyMetaKey(meta, key);
+    if (!verified) {
       throw new Error('Incorrect passphrase or corrupted vault.');
     }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseFileConstraints } from '../documents/constraints';
 import { buildPdfFromJpegBytes, isPdfBytes, prepareCompliantDocument, readPngDimensions } from '../documents/processor';
+import { extractProfileFieldsFromLines, extractTextLinesFromPdf, normalizeDateStringToIso } from '../documents/profileExtractor';
 import { buildPlanItemForMatch } from '../planner/planner';
 import type { FieldDescriptor } from '../scanner/types';
 import { transformDateForField } from '../transforms/dates';
@@ -284,5 +285,53 @@ describe('Transformations, Validation & Document Constraints', () => {
     expect(manualAllowed.conceptPath).toBe('documents.id');
     expect(manualAllowed.preferredOutputMime).toBe('application/pdf');
     expect(manualAllowed.approved).toBe(true);
+  });
+
+  it('extracts structured profile fields cleanly from PDF text lines and rejects non-PDF input', async () => {
+    const extracted = extractProfileFieldsFromLines([
+      'Asha Rao',
+      'Bengaluru, Karnataka | 560001',
+      'Email: asha.rao@example.test | Mobile: +91 9876543210',
+      'Date of Birth: 15 Aug 2002',
+      'Gender: Female',
+      "Father's Name: Vijay Rao",
+      "Mother's Name: Mira Rao",
+      'Roll Number: 21CS1045',
+      'Registration No: REG20210988',
+      'B.Tech Computer Science and Engineering — CGPA: 8.75 / 10',
+      'Class XII: 93.4%',
+      'Class X: 95.0%',
+      'LinkedIn: linkedin.com/in/asha-rao',
+      'GitHub: https://github.com/asha-rao-dev',
+    ]);
+
+    expect(extracted.person.fullName).toBe('Asha Rao');
+    expect(extracted.person.firstName).toBe('Asha');
+    expect(extracted.person.lastName).toBe('Rao');
+    expect(extracted.person.email).toBe('asha.rao@example.test');
+    expect(extracted.person.phone).toBe('+91 98765 43210');
+    expect(extracted.person.dob).toBe('2002-08-15');
+    expect(extracted.person.gender).toBe('Female');
+    expect(extracted.family.fatherName).toBe('Vijay Rao');
+    expect(extracted.family.motherName).toBe('Mira Rao');
+    expect(extracted.address.city).toBe('Bengaluru');
+    expect(extracted.address.state).toBe('Karnataka');
+    expect(extracted.address.postalCode).toBe('560001');
+    expect(extracted.education.degree).toMatch(/B\.?Tech/i);
+    expect(extracted.education.cgpa).toBe('8.75');
+    expect(extracted.education.class12Pct).toBe('93.4');
+    expect(extracted.education.class10Pct).toBe('95.0');
+    expect(extracted.links.linkedin).toBe('https://linkedin.com/in/asha-rao');
+    expect(extracted.links.github).toBe('https://github.com/asha-rao-dev');
+    expect(extracted.customFacts).toEqual(
+      expect.arrayContaining([
+        { key: 'Roll Number', value: '21CS1045' },
+        { key: 'Registration Number', value: 'REG20210988' },
+      ]),
+    );
+
+    expect(normalizeDateStringToIso('29/02/2023')).toBeNull();
+    expect(normalizeDateStringToIso('09/03/2003')).toBe('2003-03-09');
+    await expect(extractTextLinesFromPdf(new Uint8Array([1, 2, 3, 4]))).rejects.toThrow(/not a valid PDF/i);
   });
 });

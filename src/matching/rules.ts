@@ -1,6 +1,6 @@
 import type { FieldDescriptor } from '../scanner/types';
 import { inferDatePartFromDescriptor } from '../transforms/dates';
-import { normalizeLabelText } from './normalize';
+import { canonicalizeFieldStem, normalizeLabelText } from './normalize';
 import type { ConceptEntry } from './types';
 
 export interface RuleResolution {
@@ -173,14 +173,17 @@ export function resolveDeterministicMatch(
       .trim();
     return stripped && stripped !== norm ? [norm, stripped] : [norm];
   };
+  const baseCandidates = [descriptor.primaryLabel, ...descriptor.labels]
+    .flatMap(splitParens)
+    .map(normalizeLabelText)
+    .flatMap(stripConfirmationWrappers)
+    .filter(Boolean);
+
   const candidatesToCheck = Array.from(
-    new Set(
-      [descriptor.primaryLabel, ...descriptor.labels]
-        .flatMap(splitParens)
-        .map(normalizeLabelText)
-        .flatMap(stripConfirmationWrappers)
-        .filter(Boolean),
-    ),
+    new Set([
+      ...baseCandidates,
+      ...baseCandidates.map(canonicalizeFieldStem).filter(Boolean),
+    ]),
   );
 
   const matchedConcepts: ConceptEntry[] = [];
@@ -188,8 +191,15 @@ export function resolveDeterministicMatch(
     const compat = isConceptCompatibleWithField(descriptor, concept);
     if (!compat.ok) continue;
 
-    const normAliases = concept.aliases.map(normalizeLabelText);
-    const hit = candidatesToCheck.some((lbl) => normAliases.includes(lbl) || normalizeLabelText(concept.label) === lbl);
+    const normAliases = Array.from(
+      new Set([
+        ...concept.aliases.map(normalizeLabelText),
+        ...concept.aliases.map(canonicalizeFieldStem),
+        normalizeLabelText(concept.label),
+        canonicalizeFieldStem(concept.label),
+      ]),
+    ).filter(Boolean);
+    const hit = candidatesToCheck.some((lbl) => normAliases.includes(lbl));
     if (hit) {
       matchedConcepts.push(concept);
     }

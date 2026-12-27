@@ -253,4 +253,48 @@ describe('Generic DOM Scanner & Safe HTML Importer', () => {
     expect((selects[1] as HTMLSelectElement).value).toBe('04');
     expect((selects[2] as HTMLSelectElement).value).toBe('2003');
   });
+
+  it('does not block Mobile Number or Email Address near Send OTP helpers while still blocking real OTP inputs', async () => {
+    const html = `
+      <form>
+        <section>
+          <h2>CONTACT DETAILS</h2>
+          <p class="helper">Verify your mobile number and email address — each must be confirmed with an OTP.</p>
+          <div class="field">
+            <label for="mob">Mobile Number *</label>
+            <div><span>+91</span><input id="mob" type="text" placeholder="10-digit mobile" /><small>SEND OTP</small></div>
+          </div>
+          <div class="field">
+            <label for="eml">Email Address *</label>
+            <div><input id="eml" type="email" placeholder="your@email.com" /><small>SEND OTP</small></div>
+          </div>
+          <div class="field">
+            <label for="otp">Enter OTP</label>
+            <input id="otp" type="text" placeholder="6-digit OTP" />
+          </div>
+        </section>
+      </form>
+    `;
+    const host = document.createElement('div');
+    host.innerHTML = html;
+    const registry = new DomTargetRegistry();
+    const scanned = scanDom(host, registry);
+
+    expect(scanned.eligible).toHaveLength(2);
+    expect(scanned.blocked).toHaveLength(1);
+    expect(scanned.blocked[0]?.primaryLabel).toBe('Enter OTP');
+
+    const demo = createDemoBundle();
+    const concepts = buildConceptCatalog(demo.profile);
+    const matches = await rankFields(scanned.eligible, concepts, [], {
+      scopeOrigin: 'https://portal.example.org',
+      embedFn: async () => null,
+    });
+    const plan = planFills(matches, demo.profile);
+    const report = applyApprovedPlan(plan, registry);
+
+    expect(report.verifiedNonFileCount).toBe(2);
+    expect((host.querySelector('#mob') as HTMLInputElement).value).toBe('9000000000');
+    expect((host.querySelector('#eml') as HTMLInputElement).value).toBe(demo.profile.person.email);
+  });
 });

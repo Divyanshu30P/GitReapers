@@ -89,22 +89,33 @@ export function detectBlockedReason(
     return `Autocomplete token "${ac}" is blocked for security`;
   }
 
-  const combined = [
+  const fieldOwnText = [
     descriptor.primaryLabel,
     ...descriptor.labels,
-    descriptor.fieldsetLegend,
-    descriptor.helperText,
     descriptor.placeholder,
     descriptor.nameAttr,
   ]
     .filter(Boolean)
     .join(' ');
 
+  const combined = [
+    fieldOwnText,
+    descriptor.fieldsetLegend,
+    descriptor.helperText,
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   // Allow Indian postal PIN code explicitly so "PIN Code" is never confused with login PIN
+  const ownWithoutPin = fieldOwnText.replace(/\b(postal\s*pin|pin\s*code|pincode)\b/gi, 'postal_code');
   const withoutPostalPin = combined.replace(/\b(postal\s*pin|pin\s*code|pincode)\b/gi, 'postal_code');
 
-  for (const rule of BLOCKED_PATTERNS) {
-    if (rule.re.test(withoutPostalPin)) {
+  for (let i = 0; i < BLOCKED_PATTERNS.length; i += 1) {
+    const rule = BLOCKED_PATTERNS[i]!;
+    // Check auth/OTP/password strictly on the field's own label/placeholder/name so
+    // Mobile/Email inputs next to "Send OTP" buttons or "confirmed with an OTP" helper notes are never blocked.
+    const targetText = i === 0 ? ownWithoutPin : withoutPostalPin;
+    if (rule.re.test(targetText)) {
       return rule.reason;
     }
   }

@@ -20,7 +20,13 @@ import {
   type UndoSnapshotEntry,
 } from './planner/planner';
 import { observeFormMutations, type DomObserverController } from './scanner/changeObserver';
-import { DomTargetRegistry, scanDom } from './scanner/domScanner';
+import { DomTargetRegistry, readEligibleTargetValues, scanDom } from './scanner/domScanner';
+import {
+  applyDiscoveredFieldsToProfile,
+  applySavedDiscoveriesToPlan,
+  autoDiscoverAndSaveToProfile,
+  type DiscoveredFieldAddition,
+} from './profile/fieldDiscovery';
 import type { ScanResult } from './scanner/types';
 import { AmbientMotionLayer } from './ui/AmbientMotionLayer';
 import { FloatingSummary } from './ui/FloatingSummary';
@@ -30,7 +36,7 @@ import { ProfileEditor } from './ui/ProfileEditor';
 import { ReviewPanel } from './ui/ReviewPanel';
 import { createDemoBundle } from './vault/demoFixtures';
 import { createEmptyProfile, type DocumentRecord, type LearnedRule, type Profile } from './vault/schema';
-import { vaultService, type VaultMode } from './vault/vaultService';
+import { VaultAlreadyExistsError, vaultService, type VaultMode } from './vault/vaultService';
 
 type WorkspaceTab = 'form-lab' | 'profile' | 'mappings';
 
@@ -148,10 +154,32 @@ export function App() {
       }
 
       const rawPlan = planFills(matches, profile, prevOverrides);
-      const preparedPlan = await prepareDocumentsForPlan(rawPlan, readBlobForMode);
+      const liveCaptured = readEligibleTargetValues(
+        rawPlan.items.filter((i) => !i.skipped && !i.isFile).map((i) => ({ ephemeralId: i.ephemeralId, fingerprint: i.fingerprint })),
+        registryRef.current,
+        root,
+      );
+      const liveMap = new Map(liveCaptured.map((c) => [c.ephemeralId, c.value]));
+      const autoSaved = autoDiscoverAndSaveToProfile(profile, rawPlan, liveMap);
+      let effectivePlan = rawPlan;
+      if (autoSaved.addedKeysCount > 0 || autoSaved.updatedValuesCount > 0) {
+        if (mode === 'private') {
+          const saved = await vaultService.savePrivateProfile(autoSaved.nextProfile);
+          setProfile(saved);
+        } else {
+          setProfile(autoSaved.nextProfile);
+        }
+        effectivePlan = autoSaved.nextPlan;
+      }
+
+      const preparedPlan = await prepareDocumentsForPlan(effectivePlan, readBlobForMode);
       setPlan(preparedPlan);
+      const autoNote =
+        autoSaved.savedLabels.length > 0
+          ? ` Auto-saved ${autoSaved.savedLabels.length} new/updated field(s) to Profile (${autoSaved.savedLabels.join(', ')}).`
+          : '';
       setLiveAnnouncement(
-        `Scanned ${scanned.eligible.length} eligible fields (${scanned.blocked.length} blocked, ${scanned.unsupported.length} unsupported).`,
+        `Scanned ${scanned.eligible.length} eligible fields (${scanned.blocked.length} blocked, ${scanned.unsupported.length} unsupported).${autoNote}`,
       );
     },
     [mode, scanStartedAt, activeFixture, concepts, rules, plan, profile, readBlobForMode],
@@ -203,7 +231,33 @@ export function App() {
     setAuthBusy(true);
     try {
       if (authDialogMode === 'create') {
-        const created = await vaultService.createPrivateVault(passphrase);
+        let created;
+        try {
+          created = await vaultService.createPrivateVault(passphrase);
+        } catch (err) {
+          if (err instanceof VaultAlreadyExistsError && err.code === 'SAME_PASSPHRASE_EXISTS') {
+            setAuthDialogMode('unlock');
+            setConfirmPassphrase('');
+            setAuthError(
+              'A private vault with this passphrase already exists. Nothing was deleted — click "Unlock Vault" below to open your saved profile.',
+            );
+            return;
+          }
+          if (err instanceof VaultAlreadyExistsError && err.code === 'DIFFERENT_VAULT_EXISTS') {
+            const confirmed = window.confirm(
+              'An encrypted private vault already exists in this browser. Export an encrypted backup first if you want to keep it.\n\nPermanently delete the previous vault and create a new one with this passphrase?',
+            );
+            if (!confirmed) {
+              setAuthError('Cancelled — your existing private vault was kept safe.');
+              return;
+            }
+            created = await vaultService.createPrivateVault(passphrase, undefined, undefined, {
+              allowOverwriteExisting: true,
+            });
+          } else {
+            throw err;
+          }
+        }
         setProfile(created.profile);
         setRules(created.rules);
         setHasExistingVault(true);
@@ -363,48 +417,33 @@ export function App() {
   };
 
   const handleAddQuickFact = async (ephemeralId: string, label: string, value: string) => {
-    const key = normalizeLabelText(label).replace(/\s+/g, '_') || `fact_${Date.now()}`;
-    const nextProfile: Profile = {
-      ...profile,
-      customFacts: [
-        ...profile.customFacts.filter((f) => f.key !== key),
-        {
-          id: `cf-${Date.now()}`,
-          label,
-          key,
-          value,
-          dataType: 'text',
-          subject: 'applicant',
-          aliases: [label.toLowerCase()],
-        },
-      ],
-    };
+    const basePlan = latestPlanRef.current ?? plan;
+    const item = basePlan?.items.find((i) => i.ephemeralId === ephemeralId);
+    await handleSaveDiscoveredFields([
+      {
+        ephemeralId,
+        descriptor: item?.descriptor,
+        label,
+        value,
+      },
+    ]);
+  };
+
+  const handleCaptureTypedValues = async (targets: Array<{ ephemeralId: string; fingerprint: string }>) => {
+    const root = formRootRef.current;
+    if (!root) return [];
+    return readEligibleTargetValues(targets, registryRef.current, root);
+  };
+
+  const handleSaveDiscoveredFields = async (additions: DiscoveredFieldAddition[]) => {
+    const { nextProfile, savedMappings } = applyDiscoveredFieldsToProfile(profile, additions);
     await handleSaveProfile(nextProfile);
-    // Immediately map the field to the newly added custom fact
-    if (plan) {
-      const updatedItems = plan.items.map((item) => {
-        if (item.ephemeralId !== ephemeralId) return item;
-        const syntheticConcept = buildConceptCatalog(nextProfile).find((c) => c.path === `customFacts.${key}`);
-        const updatedMatch = {
-          ...item.match,
-          best: syntheticConcept
-            ? {
-                concept: syntheticConcept,
-                score: 1,
-                cosineScore: 0,
-                tokenOverlap: 1,
-                contextScore: 1,
-                method: 'exact-alias' as const,
-                reason: `Mapped to newly added fact "${label}"`,
-              }
-            : null,
-          band: 'high' as const,
-          reason: `Mapped to newly added fact "${label}"`,
-        };
-        return buildPlanItemForMatch(updatedMatch, nextProfile, `customFacts.${key}`, true);
-      });
-      setPlan({ ...plan, items: updatedItems });
+    const basePlan = latestPlanRef.current ?? plan;
+    if (basePlan && savedMappings.length > 0) {
+      const updatedPlan = applySavedDiscoveriesToPlan(basePlan, nextProfile, savedMappings);
+      commitPreparedPlan(updatedPlan);
     }
+    setLiveAnnouncement(`Saved ${additions.length} discovered field(s) to Profile.`);
   };
 
   const handleFillApproved = () => {
@@ -757,6 +796,8 @@ export function App() {
                   });
                 }}
                 onAddQuickFact={handleAddQuickFact}
+                onCaptureTypedValues={handleCaptureTypedValues}
+                onSaveDiscoveredFields={handleSaveDiscoveredFields}
                 onFillApproved={handleFillApproved}
                 onUndo={handleUndo}
                 onJumpToField={handleJumpToField}

@@ -9,10 +9,14 @@ chrome.action.onClicked.addListener(async (tab) => {
   }
 
   // Inject isolated content script strictly into the top-level frame (allFrames: false) on user gesture
-  await chrome.scripting.executeScript({
-    target: { tabId: tab.id, allFrames: false },
-    files: ['content.js'],
-  });
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id, allFrames: false },
+      files: ['content.js'],
+    });
+  } catch {
+    // Restricted or already-unloaded pages are handled in trusted extension UI
+  }
 
   const url = chrome.runtime.getURL(`extension.html?tabId=${tab.id}&origin=${encodeURIComponent(origin)}`);
   await chrome.tabs.create({ url });

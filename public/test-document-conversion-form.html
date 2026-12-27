@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FormSaathi — Document Format Conversion Test Form (PDF ↔ JPG ↔ PNG)</title>
+    <style>
+      :root {
+        --bg: #eaeaea;
+        --card: #ffffff;
+        --ink: #23333a;
+        --slate: #4f6d7a;
+        --accent: #dd6e42;
+        --sand: #e8dab2;
+        --ice: #c0d6df;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        background: var(--bg);
+        color: var(--ink);
+        padding: 28px 16px 48px;
+      }
+      .wrap {
+        max-width: 880px;
+        margin: 0 auto;
+      }
+      .hero {
+        background: var(--slate);
+        color: #fff;
+        border-radius: 10px;
+        padding: 20px 24px;
+        margin-bottom: 20px;
+      }
+      .hero h1 {
+        margin: 0 0 6px;
+        font-size: 20px;
+      }
+      .hero p {
+        margin: 0;
+        font-size: 13px;
+        color: var(--sand);
+        line-height: 1.5;
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--ice);
+        border-radius: 10px;
+        padding: 20px 24px;
+        margin-bottom: 16px;
+      }
+      h2 {
+        margin: 0 0 14px;
+        font-size: 15px;
+        border-bottom: 1px solid var(--ice);
+        padding-bottom: 8px;
+      }
+      .grid-2 {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        gap: 14px;
+      }
+      .field {
+        margin-bottom: 16px;
+        padding: 14px;
+        border: 1px solid var(--ice);
+        border-radius: 8px;
+        background: #fcfdfd;
+      }
+      .field label {
+        display: block;
+        font-weight: 700;
+        font-size: 13px;
+        margin-bottom: 4px;
+      }
+      .help {
+        font-size: 12px;
+        color: var(--slate);
+        margin-bottom: 8px;
+      }
+      input[type='text'],
+      input[type='email'] {
+        width: 100%;
+        padding: 8px 10px;
+        border: 1px solid var(--ice);
+        border-radius: 6px;
+        font-size: 13px;
+      }
+      input[type='file'] {
+        font-size: 12px;
+        width: 100%;
+      }
+      .inspector {
+        margin-top: 10px;
+        padding: 10px 12px;
+        border-radius: 6px;
+        font-size: 12px;
+        line-height: 1.5;
+        background: #f3f6f8;
+        border: 1px dashed var(--ice);
+        color: var(--slate);
+      }
+      .inspector.pass {
+        background: #ecfdf5;
+        border: 1px solid #a7f3d0;
+        color: #065f46;
+      }
+      .inspector.fail {
+        background: #fef2f2;
+        border: 1px solid #fecaca;
+        color: #991b1b;
+      }
+      .inspector img.thumb {
+        display: block;
+        margin-top: 8px;
+        max-height: 130px;
+        max-width: 100%;
+        border: 1px solid var(--ice);
+        border-radius: 4px;
+        background: #fff;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        justify-content: flex-end;
+      }
+      button {
+        border: 0;
+        border-radius: 6px;
+        padding: 10px 18px;
+        font-weight: 600;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .btn-primary {
+        background: var(--accent);
+        color: #fff;
+      }
+      .btn-secondary {
+        background: #fff;
+        color: var(--ink);
+        border: 1px solid var(--ice);
+      }
+      #submit-result {
+        margin-top: 14px;
+        padding: 12px 14px;
+        border-radius: 8px;
+        display: none;
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="hero">
+        <h1>FormSaathi Document Format Conversion Test Portal</h1>
+        <p>
+          Test cross-format conversion locally: upload your Resume as <strong>PDF</strong> in FormSaathi, then scan this
+          page with the Chrome Extension (or import into HTML Import Lab) to verify automatic conversion into
+          <strong>JPG / PNG</strong>, <strong>PNG → PDF</strong>, and live magic-byte verification below.
+        </p>
+      </div>
+
+      <form id="conversion-test-form">
+        <div class="card">
+          <h2>1. Applicant Basics</h2>
+          <div class="grid-2">
+            <div>
+              <label for="applicant_name" style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px">
+                Applicant Full Name *
+              </label>
+              <input id="applicant_name" name="applicant_name" type="text" required placeholder="Full Name" />
+            </div>
+            <div>
+              <label for="applicant_email" style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px">
+                Applicant Email Address *
+              </label>
+              <input id="applicant_email" name="applicant_email" type="email" required placeholder="name@example.org" />
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>2. Cross-Format Document Upload Checks</h2>
+
+          <div class="field">
+            <label for="resume_jpg">Resume / CV (JPG Required) *</label>
+            <div class="help" id="help_resume_jpg">JPG / JPEG only, 5 KB - 150 KB (tests PDF → JPG conversion)</div>
+            <input
+              id="resume_jpg"
+              name="resume_jpg"
+              type="file"
+              accept="image/jpeg,.jpg,.jpeg"
+              aria-describedby="help_resume_jpg"
+              data-expected-mime="image/jpeg"
+              data-max-bytes="150000"
+            />
+            <div class="inspector" id="status_resume_jpg">Waiting for file…</div>
+          </div>
+
+          <div class="field">
+            <label for="resume_png">Resume / CV (PNG Required)</label>
+            <div class="help" id="help_resume_png">PNG format only, max 300 KB (tests PDF → PNG conversion)</div>
+            <input
+              id="resume_png"
+              name="resume_png"
+              type="file"
+              accept="image/png,.png"
+              aria-describedby="help_resume_png"
+              data-expected-mime="image/png"
+              data-max-bytes="300000"
+            />
+            <div class="inspector" id="status_resume_png">Waiting for file…</div>
+          </div>
+
+          <div class="field">
+            <label for="passport_photo_jpg">Passport Photograph (JPEG Required &lt;= 50 KB) *</label>
+            <div class="help" id="help_photo">JPG only, 300x345 px, under 50 KB (tests PNG/PDF → JPEG compression)</div>
+            <input
+              id="passport_photo_jpg"
+              name="passport_photo_jpg"
+              type="file"
+              accept="image/jpeg,.jpg,.jpeg"
+              aria-describedby="help_photo"
+              data-expected-mime="image/jpeg"
+              data-max-bytes="50000"
+            />
+            <div class="inspector" id="status_passport_photo_jpg">Waiting for file…</div>
+          </div>
+
+          <div class="field">
+            <label for="id_card_pdf">Identity Card Document (PDF Required)</label>
+            <div class="help" id="help_id">PDF document only, max 500 KB (tests PNG/JPG → PDF conversion)</div>
+            <input
+              id="id_card_pdf"
+              name="id_card_pdf"
+              type="file"
+              accept="application/pdf,.pdf"
+              aria-describedby="help_id"
+              data-expected-mime="application/pdf"
+              data-max-bytes="500000"
+            />
+            <div class="inspector" id="status_id_card_pdf">Waiting for file…</div>
+          </div>
+
+          <div class="field">
+            <label for="cert_png">Certificate / Marksheet Document (PNG Required)</label>
+            <div class="help" id="help_cert">PNG image only, max 300 KB (tests Certificate PDF → PNG)</div>
+            <input
+              id="cert_png"
+              name="cert_png"
+              type="file"
+              accept="image/png,.png"
+              aria-describedby="help_cert"
+              data-expected-mime="image/png"
+              data-max-bytes="300000"
+            />
+            <div class="inspector" id="status_cert_png">Waiting for file…</div>
+          </div>
+
+          <div class="field">
+            <label for="sig_png">Signature Scan (PNG Required)</label>
+            <div class="help" id="help_sig">PNG image only, max 150 KB (tests Signature/Other PDF/JPG → PNG)</div>
+            <input
+              id="sig_png"
+              name="sig_png"
+              type="file"
+              accept="image/png,.png"
+              aria-describedby="help_sig"
+              data-expected-mime="image/png"
+              data-max-bytes="150000"
+            />
+            <div class="inspector" id="status_sig_png">Waiting for file…</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="actions">
+            <button type="reset" class="btn-secondary" id="reset-btn">Reset Form</button>
+            <button type="submit" class="btn-primary">Verify &amp; Test Submit (Local Only)</button>
+          </div>
+          <div id="submit-result"></div>
+        </div>
+      </form>
+    </div>
+
+    <script>
+      function detectMagicMime(bytes) {
+        if (bytes.length >= 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) {
+          return 'application/pdf';
+        }
+        if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+          return 'image/png';
+        }
+        if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+          return 'image/jpeg';
+        }
+        return 'unknown';
+      }
+
+      async function inspectFileInput(input) {
+        const statusEl = document.getElementById('status_' + input.id);
+        if (!statusEl) return;
+
+        const file = input.files && input.files[0];
+        if (!file) {
+          statusEl.className = 'inspector';
+          statusEl.textContent = 'Waiting for file…';
+          return;
+        }
+
+        const expectedMime = input.dataset.expectedMime || '';
+        const maxBytes = Number(input.dataset.maxBytes || 0);
+        const buf = await file.slice(0, 16).arrayBuffer();
+        const magicMime = detectMagicMime(new Uint8Array(buf));
+        const mimeMatch = !expectedMime || (file.type === expectedMime && magicMime === expectedMime);
+        const sizeOk = !maxBytes || file.size <= maxBytes;
+        const ok = mimeMatch && sizeOk;
+
+        statusEl.className = 'inspector ' + (ok ? 'pass' : 'fail');
+        statusEl.innerHTML = '';
+
+        const summary = document.createElement('div');
+        summary.innerHTML =
+          '<strong>' +
+          (ok ? 'PASS' : 'MISMATCH') +
+          ':</strong> File <code>' +
+          file.name +
+          '</code> · File.type=<code>' +
+          (file.type || 'none') +
+          '</code> · Magic-Bytes=<code>' +
+          magicMime +
+          '</code> · Size=<code>' +
+          file.size.toLocaleString() +
+          ' B</code>' +
+          (maxBytes ? ' (limit ' + maxBytes.toLocaleString() + ' B)' : '');
+        statusEl.appendChild(summary);
+
+        if (magicMime === 'image/png' || magicMime === 'image/jpeg') {
+          const img = document.createElement('img');
+          img.className = 'thumb';
+          img.alt = 'Converted preview for ' + file.name;
+          img.src = URL.createObjectURL(file);
+          statusEl.appendChild(img);
+        }
+      }
+
+      const fileInputs = Array.from(document.querySelectorAll('input[type="file"]'));
+      for (const inp of fileInputs) {
+        inp.addEventListener('change', () => void inspectFileInput(inp));
+      }
+
+      document.getElementById('reset-btn').addEventListener('click', () => {
+        setTimeout(() => {
+          fileInputs.forEach((inp) => void inspectFileInput(inp));
+          document.getElementById('submit-result').style.display = 'none';
+        }, 10);
+      });
+
+      document.getElementById('conversion-test-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        for (const inp of fileInputs) {
+          await inspectFileInput(inp);
+        }
+        const attached = fileInputs.filter((i) => i.files && i.files.length > 0).length;
+        const passed = fileInputs.filter((i) => {
+          const el = document.getElementById('status_' + i.id);
+          return el && el.classList.contains('pass');
+        }).length;
+
+        const out = document.getElementById('submit-result');
+        out.style.display = 'block';
+        out.style.background = passed === attached && attached > 0 ? '#ecfdf5' : '#fffbeb';
+        out.style.border = '1px solid ' + (passed === attached && attached > 0 ? '#a7f3d0' : '#fcd34d');
+        out.style.color = '#23333a';
+        out.textContent =
+          'Local verification complete: ' +
+          attached +
+          ' file slot(s) attached, ' +
+          passed +
+          ' passed format + real magic-byte + size checks.';
+      });
+    </script>
+  </body>
+</html>

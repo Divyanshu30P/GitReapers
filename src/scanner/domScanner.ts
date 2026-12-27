@@ -882,3 +882,76 @@ export function scanDom(
     warnings,
   };
 }
+
+/**
+ * Safely reads the current user-entered value of an eligible form control
+ * without ever reading blocked/sensitive fields (passwords, OTP, CAPTCHA, etc.).
+ */
+export function readCurrentTargetValue(target: DomTargetEntry): string {
+  const el = target.element;
+
+  if (target.ariaRole === 'radiogroup' && target.ariaOptions) {
+    const selected = target.ariaOptions.find((o) => o.element.getAttribute('aria-checked') === 'true');
+    return (selected?.value || selected?.label || '').trim();
+  }
+
+  if (target.ariaRole === 'listbox' && target.ariaOptions) {
+    const selected = target.ariaOptions.find((o) => o.element.getAttribute('aria-selected') === 'true');
+    return (selected?.value || selected?.label || '').trim();
+  }
+
+  if (target.ariaRole === 'checkbox') {
+    return el.getAttribute('aria-checked') === 'true' ? 'Yes' : '';
+  }
+
+  if (target.controlKind === 'radio-group' && target.radioGroup) {
+    const checked = target.radioGroup.find((r) => r.checked);
+    return (checked?.value ?? '').trim();
+  }
+
+  if (el instanceof HTMLSelectElement) {
+    const val = el.value.trim();
+    if (!val) return '';
+    const selText = el.selectedOptions?.[0]?.text?.trim() ?? val;
+    if (el.selectedIndex === 0 && /^(?:--|select|choose|please\s+select)/i.test(selText)) {
+      return '';
+    }
+    return val;
+  }
+
+  if (el instanceof HTMLInputElement) {
+    if (el.type === 'file' || el.type === 'password') return '';
+    if (el.type === 'checkbox') {
+      return el.checked ? (el.value && el.value !== 'on' ? el.value : 'Yes') : '';
+    }
+    return el.value.trim();
+  }
+
+  if (el instanceof HTMLTextAreaElement) {
+    return el.value.trim();
+  }
+
+  return '';
+}
+
+export function readEligibleTargetValues(
+  targets: Array<{ ephemeralId: string; fingerprint: string }>,
+  registry: DomTargetRegistry,
+  scanRoot: Element,
+): Array<{ ephemeralId: string; value: string }> {
+  const currentRes = scanDom(scanRoot, new DomTargetRegistry(), { ignoreSelector: '[data-formsaathi-ui]' });
+  const eligibleFingerprints = new Set(currentRes.eligible.map((d) => d.fingerprint));
+  const captured: Array<{ ephemeralId: string; value: string }> = [];
+
+  for (const t of targets) {
+    if (!eligibleFingerprints.has(t.fingerprint)) continue;
+    const entry = registry.get(t.ephemeralId) ?? registry.findByFingerprint(t.fingerprint);
+    if (!entry || !scanRoot.contains(entry.element)) continue;
+    const val = readCurrentTargetValue(entry);
+    if (val) {
+      captured.push({ ephemeralId: t.ephemeralId, value: val });
+    }
+  }
+
+  return captured;
+}

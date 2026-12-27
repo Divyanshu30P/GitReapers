@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createDemoBundle } from '../vault/demoFixtures';
 import { vaultDb } from '../vault/db';
 import { CURRENT_VAULT_VERSION, createEmptyProfile } from '../vault/schema';
-import { vaultService } from '../vault/vaultService';
+import { VaultAlreadyExistsError, vaultService } from '../vault/vaultService';
+import { checkOriginEncryptedVault, readOriginEncryptedVaultEnvelope } from '../vault/webVaultSync';
 
 describe('Encrypted Local Vault (Web Crypto + Dexie)', () => {
   beforeEach(async () => {
@@ -78,5 +79,70 @@ describe('Encrypted Local Vault (Web Crypto + Dexie)', () => {
 
     const unlocked = await vaultService.unlockPrivateVault('real-pass');
     expect(unlocked.profile.person.fullName).toBe('Real Vault Owner');
+  });
+
+  it('never deletes an existing vault when createPrivateVault is called with the same passphrase', async () => {
+    const saved = createEmptyProfile();
+    saved.person.fullName = 'Divyanshu Patel';
+    saved.person.email = 'divyanshu@example.org';
+    await vaultService.createPrivateVault('same-key-123', saved, 100_000);
+    vaultService.lock();
+
+    // Attempting Create New with the SAME passphrase must reject cleanly without deleting old data
+    await expect(vaultService.createPrivateVault('same-key-123', undefined, 100_000)).rejects.toMatchObject({
+      name: 'VaultAlreadyExistsError',
+      code: 'SAME_PASSPHRASE_EXISTS',
+    });
+
+    // Even with allowOverwriteExisting=true, reusing the SAME passphrase refuses silent deletion
+    await expect(
+      vaultService.createPrivateVault('same-key-123', undefined, 100_000, { allowOverwriteExisting: true }),
+    ).rejects.toBeInstanceOf(VaultAlreadyExistsError);
+
+    // Original saved details remain completely intact
+    const unlocked = await vaultService.unlockPrivateVault('same-key-123');
+    expect(unlocked.profile.person.fullName).toBe('Divyanshu Patel');
+    expect(unlocked.profile.person.email).toBe('divyanshu@example.org');
+
+    // Different passphrase without overwrite flag also refuses silent overwrite
+    vaultService.lock();
+    await expect(vaultService.createPrivateVault('different-key-456', undefined, 100_000)).rejects.toMatchObject({
+      code: 'DIFFERENT_VAULT_EXISTS',
+    });
+
+    // Original vault still unlocks with old passphrase
+    const stillThere = await vaultService.unlockPrivateVault('same-key-123');
+    expect(stillThere.profile.person.fullName).toBe('Divyanshu Patel');
+
+    // Explicit overwrite confirmation with a new passphrase replaces cleanly
+    vaultService.lock();
+    const fresh = createEmptyProfile();
+    fresh.person.fullName = 'Fresh Owner';
+    await vaultService.createPrivateVault('different-key-456', fresh, 100_000, { allowOverwriteExisting: true });
+    const unlockedFresh = await vaultService.unlockPrivateVault('different-key-456');
+    expect(unlockedFresh.profile.person.fullName).toBe('Fresh Owner');
+  });
+
+  it('exports ciphertext-only encrypted envelope from origin IndexedDB for safe extension sync', async () => {
+    const emptyCheck = await checkOriginEncryptedVault();
+    expect(emptyCheck.exists).toBe(false);
+
+    const owner = createEmptyProfile();
+    owner.person.fullName = 'Sync Test Owner';
+    owner.person.dob = '2001-05-14';
+    await vaultService.createPrivateVault('sync-pass-789', owner, 100_000);
+
+    const check = await checkOriginEncryptedVault();
+    expect(check.exists).toBe(true);
+
+    const envelope = await readOriginEncryptedVaultEnvelope();
+    expect(envelope.format).toBe('formsaathi-encrypted-backup');
+    expect(JSON.stringify(envelope)).not.toContain('Sync Test Owner');
+
+    // Simulate separate extension origin clearing local DB and importing envelope with passphrase
+    await vaultService.deletePrivateVault();
+    const imported = await vaultService.importEncryptedBackup(envelope, 'sync-pass-789');
+    expect(imported.profile.person.fullName).toBe('Sync Test Owner');
+    expect(imported.profile.person.dob).toBe('2001-05-14');
   });
 });

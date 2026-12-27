@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "description": "Local-only encrypted profile and semantic form review assistant. Activated only on user gesture via activeTab.",
   "permissions": ["activeTab", "scripting"],
+  "host_permissions": ["http://localhost/*", "http://127.0.0.1/*"],
   "action": {
     "default_title": "Open FormSaathi Review for this tab"
   },

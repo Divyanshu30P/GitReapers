@@ -1,5 +1,6 @@
 import { attachPreparedFileToInput } from '../../src/documents/attach';
-import { DomTargetRegistry, scanDom } from '../../src/scanner/domScanner';
+import { DomTargetRegistry, readEligibleTargetValues, scanDom } from '../../src/scanner/domScanner';
+import { checkOriginEncryptedVault, readOriginEncryptedVaultEnvelope } from '../../src/vault/webVaultSync';
 
 const registry = new DomTargetRegistry();
 const initialOrigin = window.location.origin;
@@ -14,11 +15,17 @@ function isElementStillVisible(el: HTMLElement): boolean {
   return style.display !== 'none' && style.visibility !== 'hidden' && !(el as HTMLInputElement).disabled;
 }
 
-const w = window as unknown as { __formsaathiListenerRegistered?: boolean };
-if (!w.__formsaathiListenerRegistered) {
-  w.__formsaathiListenerRegistered = true;
+type OnMessageHandler = Parameters<typeof chrome.runtime.onMessage.addListener>[0];
+const w = window as unknown as { __formsaathiMsgHandler?: OnMessageHandler };
+if (w.__formsaathiMsgHandler) {
+  try {
+    chrome.runtime.onMessage.removeListener(w.__formsaathiMsgHandler);
+  } catch {
+    // Previous extension runtime was reloaded/invalidated
+  }
+}
 
-  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+const handleMessage: OnMessageHandler = (message, sender, sendResponse) => {
     try {
       // Validate sender belongs to our own extension and request matches current origin
       if (sender.id !== chrome.runtime.id) {
@@ -45,6 +52,29 @@ if (!w.__formsaathiListenerRegistered) {
           scanResult,
         });
         return false;
+      }
+
+      if (message?.type === 'FORMSAATHI_CAPTURE_TYPED') {
+        const targets = (message.targets ?? []) as Array<{ ephemeralId: string; fingerprint: string }>;
+        const captured = readEligibleTargetValues(targets, registry, scanRoot);
+        sendResponse({ ok: true, captured });
+        return false;
+      }
+
+      if (message?.type === 'FORMSAATHI_CHECK_WEB_VAULT') {
+        void checkOriginEncryptedVault()
+          .then((res) => sendResponse({ ok: true, exists: res.exists, updatedAt: res.updatedAt }))
+          .catch(() => sendResponse({ ok: true, exists: false }));
+        return true;
+      }
+
+      if (message?.type === 'FORMSAATHI_FETCH_ENCRYPTED_BACKUP') {
+        void readOriginEncryptedVaultEnvelope()
+          .then((backup) => sendResponse({ ok: true, backup }))
+          .catch((err) =>
+            sendResponse({ ok: false, error: err instanceof Error ? err.message : 'Could not read website vault' }),
+          );
+        return true;
       }
 
       if (message?.type === 'FORMSAATHI_APPLY') {
@@ -178,5 +208,6 @@ if (!w.__formsaathiListenerRegistered) {
       return false;
     }
     return false;
-  });
-}
+};
+w.__formsaathiMsgHandler = handleMessage;
+chrome.runtime.onMessage.addListener(handleMessage);

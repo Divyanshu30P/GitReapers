@@ -31,6 +31,8 @@ export function normalizeLabelText(input: string): string {
   if (!input) return '';
   const nfkc = input.normalize('NFKC');
   const split = nfkc
+    .replace(/['’]s\b/gi, '')
+    .replace(/['’]/g, '')
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .replace(/[_\-/\\|:;,.()[\]{}*]+/g, ' ')
     .replace(/%/g, ' % ')
@@ -41,6 +43,52 @@ export function normalizeLabelText(input: string): string {
     .replace(/\bd\s+o\s+b\b/g, 'dob')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * Strips applicant-only filler qualifiers and expands common abbreviations so
+ * slight wording variations ("Full Name", "Applicant's Full Name", "Candidate Full Name",
+ * "Student Roll No.") map to the same canonical concept while preserving distinct
+ * family/address scopes ("Father's Name", "Permanent Address").
+ */
+export function canonicalizeFieldStem(input: string): string {
+  let text = normalizeLabelText(input);
+  if (!text) return '';
+
+  text = text
+    .replace(/\b(?:confirm|re\s*enter|reenter|re\s*type|retype|repeat|verify)\s+(?:your\s+|the\s+)?/g, '')
+    .replace(/\s+(?:confirmation|confirm|again)$/g, '')
+    .replace(/\bno\b/g, 'number')
+    .replace(/\bnum\b/g, 'number')
+    .replace(/\bmob\b/g, 'mobile')
+    .replace(/\bph\b/g, 'phone')
+    .replace(/\btel\b/g, 'phone')
+    .replace(/\baddr\b/g, 'address')
+    .replace(/\bpct\b/g, 'percentage')
+    .replace(/\bregn?\b/g, 'registration')
+    .replace(/\bcert\b/g, 'certificate')
+    .replace(/\bqual\b/g, 'qualification')
+    .replace(/\bdob\b/g, 'date of birth')
+    .replace(/\bmail(?!ing)\b/g, 'email')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Repeatedly strip leading filler/applicant role prefixes only if meaningful words follow
+  let prev = '';
+  while (prev !== text) {
+    prev = text;
+    text = text
+      .replace(
+        /^(?:please\s+)?(?:enter|fill|type|provide|select|choose|your|my|the|applicant|candidate|student|member|user)\s+(?=.+)/,
+        '',
+      )
+      .trim();
+  }
+
+  // Strip trailing "of applicant / for candidate"
+  text = text.replace(/\s+(?:of|for)\s+(?:the\s+)?(?:applicant|candidate|student|member|user)$/, '').trim();
+
+  return text;
 }
 
 export function tokenizeNormalized(input: string, dropStopWords: boolean = true): string[] {

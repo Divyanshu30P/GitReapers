@@ -8,9 +8,17 @@ import { rankFields } from '../../src/matching/ranker';
 import { planFills, prepareDocumentsForPlan, buildPlanItemForMatch, type FillPlan } from '../../src/planner/planner';
 import type { ScanResult } from '../../src/scanner/types';
 import { ProfileEditor } from '../../src/ui/ProfileEditor';
+import { NewFieldsPanel } from '../../src/ui/NewFieldsPanel';
+import {
+  applyDiscoveredFieldsToProfile,
+  applySavedDiscoveriesToPlan,
+  autoDiscoverAndSaveToProfile,
+  findMissingOrNewPlanItems,
+  type DiscoveredFieldAddition,
+} from '../../src/profile/fieldDiscovery';
 import { createDemoBundle } from '../../src/vault/demoFixtures';
 import { createEmptyProfile, type DocumentRecord, type LearnedRule, type Profile } from '../../src/vault/schema';
-import { vaultService, type VaultMode } from '../../src/vault/vaultService';
+import { VaultAlreadyExistsError, vaultService, type VaultMode } from '../../src/vault/vaultService';
 
 function ExtensionReviewPage() {
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
@@ -32,6 +40,8 @@ function ExtensionReviewPage() {
   const [demoBlobs, setDemoBlobs] = useState<Record<string, { bytes: Uint8Array; mime: string; name: string }>>({});
 
   const [unlockPassphrase, setUnlockPassphrase] = useState('');
+  const [syncSourceTab, setSyncSourceTab] = useState<{ tabId: number; origin: string; hostname: string } | null>(null);
+  const [syncPassphrase, setSyncPassphrase] = useState('');
   const [createPassphrase, setCreatePassphrase] = useState('');
   const [confirmPassphrase, setConfirmPassphrase] = useState('');
   const [backupFile, setBackupFile] = useState<File | null>(null);
@@ -53,6 +63,54 @@ function ExtensionReviewPage() {
   const [status, setStatus] = useState<string>('Unlock your extension vault, import a backup from the web app, create a vault, or try the demo profile.');
   const backupInputRef = useRef<HTMLInputElement | null>(null);
 
+  const detectWebVaultTab = async (): Promise<{ tabId: number; origin: string; hostname: string } | null> => {
+    const candidates: Array<{ tabId: number; origin: string; hostname: string }> = [];
+    if (targetTabId && expectedOrigin) {
+      candidates.push({ tabId: targetTabId, origin: expectedOrigin, hostname });
+    }
+    try {
+      const localTabs = await chrome.tabs.query({ url: ['http://localhost/*', 'http://127.0.0.1/*'] });
+      for (const t of localTabs) {
+        if (!t.id || !t.url) continue;
+        try {
+          const u = new URL(t.url);
+          if (!candidates.some((c) => c.tabId === t.id)) {
+            candidates.push({ tabId: t.id, origin: u.origin, hostname: u.hostname });
+          }
+        } catch {
+          // Ignore invalid URL
+        }
+      }
+    } catch {
+      // tabs.query optional fallback
+    }
+
+    for (const c of candidates) {
+      try {
+        let res = (await chrome.tabs
+          .sendMessage(c.tabId, { type: 'FORMSAATHI_CHECK_WEB_VAULT', expectedOrigin: c.origin })
+          .catch(() => null)) as { ok?: boolean; exists?: boolean } | null;
+
+        if (!res) {
+          await chrome.scripting.executeScript({
+            target: { tabId: c.tabId, allFrames: false },
+            files: ['content.js'],
+          });
+          res = (await chrome.tabs.sendMessage(c.tabId, {
+            type: 'FORMSAATHI_CHECK_WEB_VAULT',
+            expectedOrigin: c.origin,
+          })) as { ok?: boolean; exists?: boolean };
+        }
+        if (res?.ok && res.exists) {
+          return c;
+        }
+      } catch {
+        // Tab not accessible or no vault on this tab
+      }
+    }
+    return null;
+  };
+
   useEffect(() => {
     const unsub = embeddingClient.subscribeStatus((st, err) => {
       setModelStatus(st);
@@ -60,8 +118,12 @@ function ExtensionReviewPage() {
     });
     void embeddingClient.warmup();
     void vaultService.hasPrivateVault().then(setHasVault);
+    void detectWebVaultTab().then((found) => {
+      setSyncSourceTab(found);
+    });
     return () => unsub();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targetTabId, expectedOrigin]);
 
   const handleLoadDemo = () => {
     const bundle = createDemoBundle();
@@ -103,7 +165,35 @@ function ExtensionReviewPage() {
       return;
     }
     try {
-      const created = await vaultService.createPrivateVault(createPassphrase);
+      let created;
+      try {
+        created = await vaultService.createPrivateVault(createPassphrase);
+      } catch (err) {
+        if (err instanceof VaultAlreadyExistsError && err.code === 'SAME_PASSPHRASE_EXISTS') {
+          setUnlockPassphrase(createPassphrase);
+          setCreatePassphrase('');
+          setConfirmPassphrase('');
+          setHasVault(true);
+          setStatus(
+            'A vault with this passphrase already exists — your saved details were NOT deleted. Click Unlock in section 2 above to open it.',
+          );
+          return;
+        }
+        if (err instanceof VaultAlreadyExistsError && err.code === 'DIFFERENT_VAULT_EXISTS') {
+          const confirmed = window.confirm(
+            'An encrypted vault already exists in this extension. Export an encrypted backup first if you want to keep it.\n\nPermanently delete the previous vault and create a new one with this passphrase?',
+          );
+          if (!confirmed) {
+            setStatus('Vault creation cancelled. Your existing extension vault was kept safe.');
+            return;
+          }
+          created = await vaultService.createPrivateVault(createPassphrase, undefined, undefined, {
+            allowOverwriteExisting: true,
+          });
+        } else {
+          throw err;
+        }
+      }
       setProfile(created.profile);
       setRules(created.rules);
       setHasVault(true);
@@ -148,6 +238,56 @@ function ExtensionReviewPage() {
       setStatus('Encrypted backup verified, unlocked, and saved to extension storage.');
     } catch (err) {
       setStatus(err instanceof Error ? err.message : 'Backup import failed');
+    }
+  };
+
+  const handleSyncFromWebTab = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const source = syncSourceTab ?? (await detectWebVaultTab());
+    if (!source) {
+      setStatus(
+        'Could not find an open FormSaathi website tab (localhost) with a saved vault. Keep the main FormSaathi tab open or use Import Encrypted Backup (.json) below.',
+      );
+      return;
+    }
+    setSyncSourceTab(source);
+    if (!syncPassphrase) {
+      setStatus('Enter your website vault passphrase to sync & unlock it here.');
+      return;
+    }
+    try {
+      let res = (await chrome.tabs
+        .sendMessage(source.tabId, {
+          type: 'FORMSAATHI_FETCH_ENCRYPTED_BACKUP',
+          expectedOrigin: source.origin,
+        })
+        .catch(() => null)) as { ok?: boolean; backup?: unknown; error?: string } | null;
+
+      if (!res) {
+        await chrome.scripting.executeScript({
+          target: { tabId: source.tabId, allFrames: false },
+          files: ['content.js'],
+        });
+        res = (await chrome.tabs.sendMessage(source.tabId, {
+          type: 'FORMSAATHI_FETCH_ENCRYPTED_BACKUP',
+          expectedOrigin: source.origin,
+        })) as { ok?: boolean; backup?: unknown; error?: string };
+      }
+
+      if (!res?.ok || !res.backup) {
+        setStatus(res?.error ?? 'Could not read saved FormSaathi vault from the website tab.');
+        return;
+      }
+      const imported = await vaultService.importEncryptedBackup(res.backup, syncPassphrase);
+      setProfile(imported.profile);
+      setRules(imported.rules);
+      setHasVault(true);
+      setMode('private');
+      setSyncPassphrase('');
+      setActiveView('review');
+      setStatus(`Synced encrypted vault from ${source.origin} and unlocked it inside the extension.`);
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : 'Website vault sync failed');
     }
   };
 
@@ -232,7 +372,38 @@ function ExtensionReviewPage() {
         scopeOrigin: expectedOrigin,
       });
       const rawPlan = planFills(matches, profile);
-      const prepared = await prepareDocumentsForPlan(rawPlan, async (blobId) => {
+      const discoverTargets = rawPlan.items
+        .filter((i) => !i.skipped && !i.isFile && (!i.conceptPath || !i.rawValue.trim()))
+        .map((i) => ({ ephemeralId: i.ephemeralId, fingerprint: i.fingerprint }));
+      const liveMap = new Map<string, string>();
+      if (discoverTargets.length > 0) {
+        try {
+          const capRes = (await chrome.tabs.sendMessage(targetTabId, {
+            type: 'FORMSAATHI_CAPTURE_TYPED',
+            expectedOrigin,
+            targets: discoverTargets,
+          })) as { ok: boolean; captured?: Array<{ ephemeralId: string; value: string }> };
+          if (capRes?.ok && capRes.captured) {
+            for (const c of capRes.captured) liveMap.set(c.ephemeralId, c.value);
+          }
+        } catch {
+          // Ignore optional live capture failure
+        }
+      }
+
+      const autoSaved = autoDiscoverAndSaveToProfile(profile, rawPlan, liveMap);
+      let effectivePlan = rawPlan;
+      if (autoSaved.addedKeysCount > 0 || autoSaved.updatedValuesCount > 0) {
+        if (mode === 'private') {
+          const saved = await vaultService.savePrivateProfile(autoSaved.nextProfile);
+          setProfile(saved);
+        } else {
+          setProfile(autoSaved.nextProfile);
+        }
+        effectivePlan = autoSaved.nextPlan;
+      }
+
+      const prepared = await prepareDocumentsForPlan(effectivePlan, async (blobId) => {
         if (mode === 'demo') return demoBlobs[blobId] ?? null;
         return vaultService.readPrivateBlob(blobId);
       });
@@ -244,14 +415,49 @@ function ExtensionReviewPage() {
           : '';
       const blockedNote =
         response.scanResult.blocked.length > 0 ? ` · ${response.scanResult.blocked.length} blocked` : '';
+      const autoSavedNote =
+        autoSaved.savedLabels.length > 0
+          ? ` · Auto-saved to Profile: ${autoSaved.savedLabels.join(', ')}`
+          : '';
       setStatus(
-        `Scanned ${response.scanResult.eligible.length} eligible fields on ${hostname}${blockedNote}${unsupportedNote}.`,
+        `Scanned ${response.scanResult.eligible.length} eligible fields on ${hostname}${blockedNote}${unsupportedNote}${autoSavedNote}.`,
       );
     } catch (err) {
       setStatus(`Scan failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setBusy('idle');
     }
+  };
+
+  const handleCaptureTypedFromTab = async (targets: Array<{ ephemeralId: string; fingerprint: string }>) => {
+    if (!targetTabId) return [];
+    const res = (await chrome.tabs.sendMessage(targetTabId, {
+      type: 'FORMSAATHI_CAPTURE_TYPED',
+      expectedOrigin,
+      targets,
+    })) as { ok: boolean; captured?: Array<{ ephemeralId: string; value: string }>; error?: string };
+    if (!res?.ok) {
+      throw new Error(res?.error ?? 'Could not capture typed fields from tab.');
+    }
+    return res.captured ?? [];
+  };
+
+  const handleSaveDiscoveredToExtensionProfile = async (additions: DiscoveredFieldAddition[]) => {
+    const { nextProfile, savedMappings } = applyDiscoveredFieldsToProfile(profile, additions);
+    await handleSaveProfile(nextProfile);
+    const basePlan = latestPlanRef.current ?? plan;
+    if (basePlan && savedMappings.length > 0) {
+      const updated = applySavedDiscoveriesToPlan(basePlan, nextProfile, savedMappings);
+      const prepared = await prepareDocumentsForPlan(updated, async (blobId) => {
+        if (mode === 'demo') return demoBlobs[blobId] ?? null;
+        return vaultService.readPrivateBlob(blobId);
+      });
+      latestPlanRef.current = prepared;
+      setPlan(prepared);
+    }
+    setStatus(
+      `Saved ${additions.length} discovered field(s) to Profile (${mode === 'private' ? 'encrypted in extension IndexedDB' : 'demo memory'}). Future sites will recognize them automatically.`,
+    );
   };
 
   const handleApplyToTab = async () => {
@@ -367,10 +573,10 @@ function ExtensionReviewPage() {
             </div>
 
             {/* 2. Unlock Existing Extension Vault */}
-            <form onSubmit={(e) => void handleUnlockExisting(e)} className="space-y-3 rounded-lg border border-[#4F6D7A] bg-[#4F6D7A] p-4 text-white shadow-xs">
+            <div className="space-y-3 rounded-lg border border-[#4F6D7A] bg-[#4F6D7A] p-4 text-white shadow-xs">
               <h2 className="text-sm font-bold text-white">2. Unlock Saved Extension Vault</h2>
               {hasVault ? (
-                <>
+                <form onSubmit={(e) => void handleUnlockExisting(e)} className="space-y-2.5">
                   <p className="text-xs text-[#E8DAB2]">An encrypted vault is saved in this extension.</p>
                   <div className="flex gap-2">
                     <input
@@ -384,13 +590,54 @@ function ExtensionReviewPage() {
                       Unlock
                     </button>
                   </div>
-                </>
+                </form>
+              ) : syncSourceTab ? (
+                <form onSubmit={(e) => void handleSyncFromWebTab(e)} className="space-y-2.5">
+                  <p className="text-xs text-[#E8DAB2]">
+                    Found your encrypted FormSaathi website vault on <strong>{syncSourceTab.origin}</strong>! Enter its passphrase to sync &amp; unlock it in the extension in 1 click:
+                  </p>
+                  <div className="flex gap-2">
+                    <input
+                      type="password"
+                      value={syncPassphrase}
+                      onChange={(e) => setSyncPassphrase(e.target.value)}
+                      placeholder="Website vault passphrase"
+                      className="flex-1 rounded-md border border-[#C0D6DF] bg-white px-3 py-2 text-xs text-[#23333A]"
+                    />
+                    <button type="submit" className="rounded-md bg-[#E8DAB2] px-4 py-2 text-xs font-semibold text-[#23333A] hover:bg-white">
+                      Sync &amp; Unlock
+                    </button>
+                  </div>
+                </form>
               ) : (
-                <p className="text-xs leading-relaxed text-[#EAEAEA]">
-                  No vault is saved inside the extension yet. (Web app vaults on <code className="text-[#E8DAB2]">localhost</code> are isolated by Chrome origin rules—use <strong className="text-white">Import Encrypted Backup</strong> below once to copy your web vault here.)
-                </p>
+                <div className="space-y-2 text-xs leading-relaxed text-[#EAEAEA]">
+                  <p>
+                    No vault is saved inside this extension yet, and no open FormSaathi website tab on <code className="text-[#E8DAB2]">localhost</code> with a vault was found.
+                  </p>
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void detectWebVaultTab().then((found) => {
+                          setSyncSourceTab(found);
+                          setStatus(
+                            found
+                              ? `Found FormSaathi website vault on ${found.origin}. Enter your passphrase in section 2 to sync.`
+                              : 'Still no open FormSaathi localhost tab with a vault found. Keep localhost open or use Import Encrypted Backup (.json) below.',
+                          );
+                        });
+                      }}
+                      className="rounded-md bg-[#E8DAB2] px-3 py-1.5 text-xs font-semibold text-[#23333A] hover:bg-white"
+                    >
+                      Re-scan open localhost tabs
+                    </button>
+                  </div>
+                  <p className="text-[#E8DAB2]">
+                    Or on the website → Profile → <strong>Export encrypted backup</strong>, then import that <code className="text-white">.json</code> file in card <strong>3</strong> below.
+                  </p>
+                </div>
               )}
-            </form>
+            </div>
 
             {/* 3. Import Web Vault Backup */}
             <form onSubmit={(e) => void handleImportAndUnlockBackup(e)} className="space-y-3 rounded-lg border border-[#C0D6DF] bg-white p-4 shadow-xs">
@@ -501,6 +748,14 @@ function ExtensionReviewPage() {
                 {busy === 'applying' ? 'Filling...' : 'Fill approved fields'}
               </button>
             </div>
+
+            {plan && findMissingOrNewPlanItems(plan).length > 0 && (
+              <NewFieldsPanel
+                discoverable={findMissingOrNewPlanItems(plan)}
+                onCaptureTypedValues={handleCaptureTypedFromTab}
+                onSaveDiscoveredFields={handleSaveDiscoveredToExtensionProfile}
+              />
+            )}
 
             {plan && (
               <ul className="space-y-2">
@@ -632,8 +887,14 @@ function ExtensionReviewPage() {
               </ul>
             )}
 
-            {scanResult && (scanResult.skipped.length > 0 || scanResult.unsupported.length > 0) && (
+            {scanResult && (scanResult.blocked.length > 0 || scanResult.skipped.length > 0 || scanResult.unsupported.length > 0) && (
               <div className="space-y-1 rounded-md border border-[#C0D6DF] bg-white p-3 text-xs text-[#4F6D7A]">
+                {scanResult.blocked.length > 0 && (
+                  <div>
+                    <strong className="text-[#23333A]">Blocked (security/consent):</strong>{' '}
+                    {scanResult.blocked.map((b) => `${b.primaryLabel} (${b.blockedReason})`).join('; ')}
+                  </div>
+                )}
                 {scanResult.skipped.length > 0 && (
                   <div>
                     <strong className="text-[#23333A]">Skipped (disabled/read-only/hidden):</strong>{' '}

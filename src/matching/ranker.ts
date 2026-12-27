@@ -1,7 +1,7 @@
 import type { FieldDescriptor } from '../scanner/types';
 import type { LearnedRule } from '../vault/schema';
 import { embeddingClient } from './embeddingClient';
-import { computeTokenOverlap, cosineSimilarity, normalizeLabelText } from './normalize';
+import { canonicalizeFieldStem, computeTokenOverlap, cosineSimilarity, normalizeLabelText } from './normalize';
 import { inferFieldAddressScope, isConceptCompatibleWithField, resolveDeterministicMatch } from './rules';
 import type { ConceptEntry, FieldMatchResult, MatchCandidate, MatchConfidenceBand } from './types';
 
@@ -191,7 +191,11 @@ export async function rankFields(
       if (!compat.ok) continue;
 
       const conceptText = `${concept.label} ${concept.description} ${concept.aliases.join(' ')}`;
-      const tokenOverlap = computeTokenOverlap(qText, conceptText);
+      const canonicalConceptText = `${canonicalizeFieldStem(concept.label)} ${concept.aliases.map(canonicalizeFieldStem).join(' ')}`;
+      const tokenOverlap = Math.max(
+        computeTokenOverlap(qText, conceptText),
+        computeTokenOverlap(canonicalizeFieldStem(desc.primaryLabel), canonicalConceptText),
+      );
 
       let cosineScore = 0;
       if (qVec && conceptVectors) {

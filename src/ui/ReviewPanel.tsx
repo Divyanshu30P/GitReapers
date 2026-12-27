@@ -17,8 +17,10 @@ import { useEffect, useState } from 'react';
 import type { OutputDocumentMime } from '../documents/constraints';
 import type { ConceptEntry, ModelStatus } from '../matching/types';
 import type { ApplyReport, FillPlan, PlannedActionItem } from '../planner/planner';
+import { findMissingOrNewPlanItems, type DiscoveredFieldAddition } from '../profile/fieldDiscovery';
 import type { ScanResult } from '../scanner/types';
 import { vaultService } from '../vault/vaultService';
+import { NewFieldsPanel } from './NewFieldsPanel';
 
 interface ReviewPanelProps {
   modelStatus: ModelStatus;
@@ -35,6 +37,10 @@ interface ReviewPanelProps {
   onRememberMapping: (item: PlannedActionItem, relationNote?: string) => Promise<void>;
   onSkipField: (ephemeralId: string) => void;
   onAddQuickFact: (ephemeralId: string, label: string, value: string) => Promise<void>;
+  onCaptureTypedValues?: (
+    targets: Array<{ ephemeralId: string; fingerprint: string }>,
+  ) => Promise<Array<{ ephemeralId: string; value: string }>>;
+  onSaveDiscoveredFields?: (additions: DiscoveredFieldAddition[]) => Promise<void>;
   onFillApproved: () => void;
   onUndo: () => void;
   onJumpToField: (ephemeralId: string) => void;
@@ -55,6 +61,8 @@ export function ReviewPanel({
   onRememberMapping,
   onSkipField,
   onAddQuickFact,
+  onCaptureTypedValues,
+  onSaveDiscoveredFields,
   onFillApproved,
   onUndo,
   onJumpToField,
@@ -96,6 +104,7 @@ export function ReviewPanel({
     }
   };
 
+  const discoverable = findMissingOrNewPlanItems(plan);
   const approvedCount = plan?.items.filter((i) => i.approved && !i.skipped && !i.validationError).length ?? 0;
   const allEligibleHandled =
     Boolean(plan && lastApplyReport && lastApplyReport.appliedCount > 0) &&
@@ -201,6 +210,14 @@ export function ReviewPanel({
               Fill approved ({approvedCount})
             </button>
           </div>
+
+          {onCaptureTypedValues && onSaveDiscoveredFields && discoverable.length > 0 && (
+            <NewFieldsPanel
+              discoverable={discoverable}
+              onCaptureTypedValues={onCaptureTypedValues}
+              onSaveDiscoveredFields={onSaveDiscoveredFields}
+            />
+          )}
 
           {/* Field Cards */}
           {plan.items.map((item) => {

@@ -1,7 +1,8 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AlertCircle, Download, Lock, Plus, Save, Trash2, Upload } from 'lucide-react';
+import { AlertCircle, Download, FileText, Lock, Plus, Save, Sparkles, Trash2, Upload } from 'lucide-react';
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { useFieldArray, useForm } from 'react-hook-form';
+import { extractProfileFromPdfFile, type ExtractedProfileResult } from '../documents/profileExtractor';
 import {
   CURRENT_VAULT_VERSION,
   ProfileSchema,
@@ -36,7 +37,10 @@ export function ProfileEditor({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [importPassphrase, setImportPassphrase] = useState('');
   const [showImportBox, setShowImportBox] = useState(false);
+  const [extractingPdf, setExtractingPdf] = useState(false);
+  const [extractedPdf, setExtractedPdf] = useState<{ fileName: string; result: ExtractedProfileResult } | null>(null);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
+  const pdfExtractInputRef = useRef<HTMLInputElement | null>(null);
 
   const {
     register,
@@ -45,6 +49,7 @@ export function ProfileEditor({
     reset,
     watch,
     setValue,
+    getValues,
     formState: { errors, isDirty },
   } = useForm<Profile>({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -113,6 +118,220 @@ export function ProfileEditor({
     e.target.value = '';
   };
 
+  const handlePdfAutoExtract = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setExtractingPdf(true);
+    try {
+      const result = await extractProfileFromPdfFile(file);
+      if (result.fields.length === 0) {
+        setExtractedPdf(null);
+        setErrorMsg(
+          `Scanned ${result.pageCount} page(s) of "${file.name}" (${result.rawLineCount} text lines), but no standard profile fields could be matched automatically.`,
+        );
+      } else {
+        setExtractedPdf({ fileName: file.name, result });
+        setStatusMsg(`Extracted ${result.fields.length} field(s) locally from "${file.name}". Review and apply below.`);
+      }
+    } catch (err) {
+      setExtractedPdf(null);
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to extract fields from PDF');
+    } finally {
+      setExtractingPdf(false);
+      e.target.value = '';
+    }
+  };
+
+  const applyExtractedPdfFields = (onlyEmpty: boolean) => {
+    if (!extractedPdf) return;
+    const { result, fileName } = extractedPdf;
+    const current = getValues();
+    let appliedCount = 0;
+
+    const assignStr = (path: Parameters<typeof setValue>[0], incoming: string | undefined, existing: string | undefined) => {
+      if (!incoming) return;
+      if (onlyEmpty && existing && existing.trim().length > 0) return;
+      setValue(path, incoming as never, { shouldDirty: true, shouldValidate: true });
+      appliedCount++;
+    };
+
+    assignStr('person.fullName', result.person.fullName, current.person?.fullName);
+    assignStr('person.firstName', result.person.firstName, current.person?.firstName);
+    assignStr('person.lastName', result.person.lastName, current.person?.lastName);
+    assignStr('person.email', result.person.email, current.person?.email);
+    assignStr('person.phone', result.person.phone, current.person?.phone);
+    assignStr('person.dob', result.person.dob, current.person?.dob);
+    assignStr('person.gender', result.person.gender, current.person?.gender);
+
+    assignStr('family.fatherName', result.family.fatherName, current.family?.fatherName);
+    assignStr('family.motherName', result.family.motherName, current.family?.motherName);
+    assignStr('family.guardianName', result.family.guardianName, current.family?.guardianName);
+
+    if (result.address.line1 || result.address.city || result.address.state || result.address.postalCode) {
+      const addr = current.addresses?.current;
+      const nextAddr = {
+        id: addr?.id ?? 'current',
+        label: addr?.label ?? 'Current Address',
+        line1:
+          result.address.line1 && (!onlyEmpty || !addr?.line1?.trim()) ? result.address.line1 : (addr?.line1 ?? ''),
+        line2: addr?.line2 ?? '',
+        city: result.address.city && (!onlyEmpty || !addr?.city?.trim()) ? result.address.city : (addr?.city ?? ''),
+        state:
+          result.address.state && (!onlyEmpty || !addr?.state?.trim()) ? result.address.state : (addr?.state ?? ''),
+        postalCode:
+          result.address.postalCode && (!onlyEmpty || !addr?.postalCode?.trim())
+            ? result.address.postalCode
+            : (addr?.postalCode ?? ''),
+        country: addr?.country || 'India',
+      };
+      const changed =
+        nextAddr.line1 !== (addr?.line1 ?? '') ||
+        nextAddr.city !== (addr?.city ?? '') ||
+        nextAddr.state !== (addr?.state ?? '') ||
+        nextAddr.postalCode !== (addr?.postalCode ?? '');
+      if (changed) {
+        setValue('addresses.current', nextAddr, { shouldDirty: true, shouldValidate: true });
+        if (result.address.line1 && nextAddr.line1 === result.address.line1 && nextAddr.line1 !== addr?.line1) appliedCount++;
+        if (result.address.city && nextAddr.city === result.address.city && nextAddr.city !== addr?.city) appliedCount++;
+        if (result.address.state && nextAddr.state === result.address.state && nextAddr.state !== addr?.state) appliedCount++;
+        if (result.address.postalCode && nextAddr.postalCode === result.address.postalCode && nextAddr.postalCode !== addr?.postalCode) appliedCount++;
+      }
+    }
+
+    assignStr('links.linkedin', result.links.linkedin, current.links?.linkedin);
+    assignStr('links.github', result.links.github, current.links?.github);
+
+    const eduList = [...(current.education ?? [])];
+    if (result.education.degree || result.education.institution || result.education.cgpa) {
+      const ugIdx = eduList.findIndex((item) => !/10|12|xii|ssc|hsc/i.test(`${item.level} ${item.degree}`));
+      const ug = ugIdx >= 0 ? eduList[ugIdx] : undefined;
+      if (ug) {
+        if (result.education.degree && (!onlyEmpty || !ug.degree?.trim())) {
+          setValue(`education.${ugIdx}.degree`, result.education.degree, { shouldDirty: true });
+          appliedCount++;
+        }
+        if (result.education.institution && (!onlyEmpty || !ug.institution?.trim())) {
+          setValue(`education.${ugIdx}.institution`, result.education.institution, { shouldDirty: true });
+          appliedCount++;
+        }
+        if (result.education.cgpa && (!onlyEmpty || !ug.cgpa?.trim())) {
+          setValue(`education.${ugIdx}.cgpa`, result.education.cgpa, { shouldDirty: true });
+          appliedCount++;
+        }
+      } else {
+        eduArray.append({
+          id: `edu-${crypto.randomUUID().slice(0, 8)}`,
+          level: 'Undergraduate',
+          institution: result.education.institution ?? '',
+          boardOrUniversity: '',
+          degree: result.education.degree ?? '',
+          branch: '',
+          year: null,
+          cgpa: result.education.cgpa ?? null,
+          scale: 10,
+          percentage: null,
+          marksObtained: null,
+          maxMarks: null,
+          conversion: null,
+        });
+        if (result.education.degree) appliedCount++;
+        if (result.education.institution) appliedCount++;
+        if (result.education.cgpa) appliedCount++;
+      }
+    }
+
+    if (result.education.class12Pct) {
+      const idx12 = eduList.findIndex((item) => /12|xii|hsc|senior/i.test(`${item.level} ${item.degree}`));
+      const edu12 = idx12 >= 0 ? eduList[idx12] : undefined;
+      if (edu12) {
+        if (!onlyEmpty || !edu12.percentage?.trim()) {
+          setValue(`education.${idx12}.percentage`, result.education.class12Pct, { shouldDirty: true });
+          appliedCount++;
+        }
+      } else {
+        eduArray.append({
+          id: `edu-${crypto.randomUUID().slice(0, 8)}`,
+          level: 'Class XII',
+          institution: '',
+          boardOrUniversity: '',
+          degree: 'Class XII',
+          branch: '',
+          year: null,
+          cgpa: null,
+          scale: 10,
+          percentage: result.education.class12Pct,
+          marksObtained: null,
+          maxMarks: null,
+          conversion: null,
+        });
+        appliedCount++;
+      }
+    }
+
+    if (result.education.class10Pct) {
+      const idx10 = eduList.findIndex((item) => /\b10\b|\bx\b|ssc|matric/i.test(`${item.level} ${item.degree}`));
+      const edu10 = idx10 >= 0 ? eduList[idx10] : undefined;
+      if (edu10) {
+        if (!onlyEmpty || !edu10.percentage?.trim()) {
+          setValue(`education.${idx10}.percentage`, result.education.class10Pct, { shouldDirty: true });
+          appliedCount++;
+        }
+      } else {
+        eduArray.append({
+          id: `edu-${crypto.randomUUID().slice(0, 8)}`,
+          level: 'Class X',
+          institution: '',
+          boardOrUniversity: '',
+          degree: 'Class X',
+          branch: '',
+          year: null,
+          cgpa: null,
+          scale: 10,
+          percentage: result.education.class10Pct,
+          marksObtained: null,
+          maxMarks: null,
+          conversion: null,
+        });
+        appliedCount++;
+      }
+    }
+
+    const existingFacts = current.customFacts ?? [];
+    for (const fact of result.customFacts) {
+      const idx = existingFacts.findIndex(
+        (f) => f.key.toLowerCase() === fact.key.toLowerCase() || f.label.toLowerCase() === fact.key.toLowerCase(),
+      );
+      const existingFact = idx >= 0 ? existingFacts[idx] : undefined;
+      if (existingFact) {
+        if (!onlyEmpty || !existingFact.value?.trim()) {
+          setValue(`customFacts.${idx}.value`, fact.value, { shouldDirty: true });
+          appliedCount++;
+        }
+      } else {
+        customFactsArray.append({
+          id: `fact-${crypto.randomUUID().slice(0, 8)}`,
+          label: fact.key,
+          key: fact.key.toLowerCase().replace(/[^a-z0-9]+/g, '_'),
+          value: fact.value,
+          dataType: 'text',
+          subject: 'applicant',
+          aliases: [],
+        });
+        appliedCount++;
+      }
+    }
+
+    setExtractedPdf(null);
+    setErrorMsg(null);
+    setStatusMsg(
+      appliedCount > 0
+        ? `Applied ${appliedCount} extracted field(s) from "${fileName}". Click "Save Profile" to store changes.`
+        : `No new fields were modified from "${fileName}" (${onlyEmpty ? 'existing fields preserved' : 'unchanged'}).`,
+    );
+  };
+
   const handleBackupImportFile = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -169,6 +388,22 @@ export function ProfileEditor({
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <input
+              ref={pdfExtractInputRef}
+              type="file"
+              accept=".pdf,application/pdf"
+              onChange={(e) => void handlePdfAutoExtract(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={extractingPdf}
+              onClick={() => pdfExtractInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#E8DAB2] bg-[#E8DAB2] px-3 py-1.5 text-xs font-semibold text-[#23333A] hover:bg-[#DFCE9E] disabled:opacity-60"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-[#DD6E42]" />
+              {extractingPdf ? 'Reading PDF locally…' : 'Auto-fill from PDF'}
+            </button>
             <button
               type="submit"
               form="profile-editor-form"
@@ -248,6 +483,59 @@ export function ProfileEditor({
           </div>
         )}
       </section>
+
+      {extractedPdf && (
+        <section
+          aria-label="PDF Profile Extraction Preview"
+          className="rounded-lg border-2 border-[#DD6E42]/60 bg-[#FFFDF8] p-4 shadow-xs"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#E8DAB2] pb-2.5">
+            <div className="flex items-start gap-2">
+              <FileText className="mt-0.5 h-4 w-4 shrink-0 text-[#DD6E42]" />
+              <div>
+                <h3 className="text-sm font-bold text-[#23333A]">
+                  Extracted Profile Fields ({extractedPdf.result.fields.length} detected)
+                </h3>
+                <p className="text-xs text-[#4F6D7A]">
+                  Parsed 100% locally from <strong>{extractedPdf.fileName}</strong> ({extractedPdf.result.pageCount}{' '}
+                  page{extractedPdf.result.pageCount === 1 ? '' : 's'}). Review values before applying.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => applyExtractedPdfFields(true)}
+                className="rounded-md bg-[#DD6E42] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#C95C31]"
+              >
+                Apply to empty fields only
+              </button>
+              <button
+                type="button"
+                onClick={() => applyExtractedPdfFields(false)}
+                className="rounded-md border border-[#4F6D7A] bg-white px-3 py-1.5 text-xs font-semibold text-[#23333A] hover:bg-[#EAEAEA]/60"
+              >
+                Overwrite matching fields
+              </button>
+              <button
+                type="button"
+                onClick={() => setExtractedPdf(null)}
+                className="rounded-md px-2.5 py-1.5 text-xs font-medium text-[#4F6D7A] hover:bg-[#EAEAEA]/60"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {extractedPdf.result.fields.map((f) => (
+              <div key={`${f.path}-${f.label}`} className="rounded border border-[#C0D6DF]/70 bg-white px-2.5 py-1.5 text-xs">
+                <span className="block text-[11px] font-medium text-[#4F6D7A]">{f.label}</span>
+                <span className="break-all font-semibold text-[#23333A]">{f.value}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       <form id="profile-editor-form" onSubmit={handleSubmit(onSubmit, onInvalid)} className="space-y-6">
         {/* Personal Details */}
