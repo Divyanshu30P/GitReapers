@@ -1,4 +1,4 @@
-import { BookOpen, KeyRound, Lock, ShieldCheck, Sparkles, User } from 'lucide-react';
+import { Bell, BookOpen, KeyRound, Lock, ShieldCheck, Sparkles, User } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { OutputDocumentMime } from './documents/constraints';
 import type { PracticeFixtureId } from './fixtures/forms';
@@ -32,13 +32,21 @@ import { AmbientMotionLayer } from './ui/AmbientMotionLayer';
 import { FloatingSummary } from './ui/FloatingSummary';
 import { FormLab } from './ui/FormLab';
 import { MappingsAndPrivacy } from './ui/MappingsAndPrivacy';
+import { OpportunitiesSection } from './ui/OpportunitiesSection';
 import { ProfileEditor } from './ui/ProfileEditor';
 import { ReviewPanel } from './ui/ReviewPanel';
+import {
+  OPPORTUNITY_GENRES,
+  loadOpportunityPreferences,
+  saveOpportunityPreferences,
+  type OpportunityGenre,
+  type OpportunityPortalItem,
+} from './opportunities/opportunitiesCatalog';
 import { createDemoBundle } from './vault/demoFixtures';
 import { createEmptyProfile, type DocumentRecord, type LearnedRule, type Profile } from './vault/schema';
 import { VaultAlreadyExistsError, vaultService, type VaultMode } from './vault/vaultService';
 
-type WorkspaceTab = 'form-lab' | 'profile' | 'mappings';
+type WorkspaceTab = 'form-lab' | 'profile' | 'mappings' | 'notices';
 
 export function App() {
   const [mode, setMode] = useState<VaultMode>('locked');
@@ -55,6 +63,34 @@ export function App() {
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('form-lab');
   const [activeFixture, setActiveFixture] = useState<PracticeFixtureId>('scholarship');
+  const initialOppPrefs = useMemo(() => loadOpportunityPreferences(), []);
+  const [selectedGenres, setSelectedGenres] = useState<OpportunityGenre[]>(initialOppPrefs.genres);
+  const [customPortalSources, setCustomPortalSources] = useState<OpportunityPortalItem[]>(initialOppPrefs.customSources);
+  const [showLandingNotices, setShowLandingNotices] = useState(false);
+
+  const toggleGenre = (genre: OpportunityGenre) => {
+    setSelectedGenres((prev) => {
+      const next = prev.includes(genre) ? prev.filter((g) => g !== genre) : [...prev, genre];
+      saveOpportunityPreferences({ genres: next, customSources: customPortalSources });
+      return next;
+    });
+  };
+
+  const handleAddCustomSource = (source: OpportunityPortalItem) => {
+    setCustomPortalSources((prev) => {
+      const next = [source, ...prev];
+      saveOpportunityPreferences({ genres: selectedGenres, customSources: next });
+      return next;
+    });
+  };
+
+  const handleRemoveCustomSource = (id: string) => {
+    setCustomPortalSources((prev) => {
+      const next = prev.filter((s) => s.id !== id);
+      saveOpportunityPreferences({ genres: selectedGenres, customSources: next });
+      return next;
+    });
+  };
   const [modelStatus, setModelStatus] = useState<ModelStatus>('loading');
   const [modelError, setModelError] = useState<string | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
@@ -662,6 +698,70 @@ export function App() {
               </div>
             </form>
           )}
+
+          {/* Genre of Interest Selector + Dedicated Notices & Forms Section on Main Page */}
+          <section
+            aria-label="Interests and Exam/Job Notice Portals"
+            className="fs-reactive rounded-lg border border-[#C0D6DF] bg-white/95 p-5 shadow-xs backdrop-blur-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Bell className="h-4 w-4 text-[#DD6E42]" aria-hidden="true" />
+                  <h2 className="text-base font-bold text-[#23333A]">
+                    Your Interests: Upcoming Forms &amp; Notices
+                  </h2>
+                </div>
+                <p className="mt-0.5 text-xs text-[#4F6D7A]">
+                  Pick your genres (Student, Govt Job, Private Job) to open curated college notice boards, SarkariResult, SSC/UPSC, and internship/job portals with 1-click links.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowLandingNotices((v) => !v)}
+                className="fs-btn-tactile rounded-md bg-[#DD6E42] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#C95C31]"
+              >
+                {showLandingNotices ? 'Hide Notices & Forms' : 'Open Notices & Forms Section'}
+              </button>
+            </div>
+
+            <div className="mt-3 flex flex-wrap gap-2">
+              {OPPORTUNITY_GENRES.map((g) => {
+                const active = selectedGenres.includes(g.id);
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      toggleGenre(g.id);
+                      setShowLandingNotices(true);
+                    }}
+                    className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                      active
+                        ? 'border-[#4F6D7A] bg-[#4F6D7A] text-white'
+                        : 'border-[#C0D6DF] bg-[#EAEAEA]/50 text-[#23333A] hover:border-[#DD6E42]'
+                    }`}
+                  >
+                    {active ? '✓ ' : '+ '}
+                    {g.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {showLandingNotices && (
+              <div className="mt-5 border-t border-[#C0D6DF]/70 pt-5">
+                <OpportunitiesSection
+                  selectedGenres={selectedGenres}
+                  customSources={customPortalSources}
+                  onToggleGenre={toggleGenre}
+                  onAddCustomSource={handleAddCustomSource}
+                  onRemoveCustomSource={handleRemoveCustomSource}
+                />
+              </div>
+            )}
+          </section>
         </div>
       </main>
     );
@@ -720,6 +820,17 @@ export function App() {
               }`}
             >
               <ShieldCheck className="h-3.5 w-3.5" /> Mappings & Privacy ({rules.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('notices')}
+              className={`fs-btn-tactile inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${
+                activeTab === 'notices'
+                  ? 'bg-[#4F6D7A] text-white'
+                  : 'text-[#4F6D7A] hover:bg-[#C0D6DF]/35 hover:text-[#23333A]'
+              }`}
+            >
+              <Bell className="h-3.5 w-3.5" /> Notices & Forms ({selectedGenres.length})
             </button>
             <button
               type="button"
@@ -832,11 +943,19 @@ export function App() {
               setHasExistingVault(false);
             }}
           />
-        ) : (
+        ) : activeTab === 'mappings' ? (
           <MappingsAndPrivacy
             rules={rules}
             onDeleteRule={(id) => void handleSaveRules(rules.filter((r) => r.id !== id))}
             onClearAllRules={() => void handleSaveRules([])}
+          />
+        ) : (
+          <OpportunitiesSection
+            selectedGenres={selectedGenres}
+            customSources={customPortalSources}
+            onToggleGenre={toggleGenre}
+            onAddCustomSource={handleAddCustomSource}
+            onRemoveCustomSource={handleRemoveCustomSource}
           />
         )}
       </main>
